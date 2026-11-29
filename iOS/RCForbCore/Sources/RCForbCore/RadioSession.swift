@@ -3,7 +3,7 @@ import Network
 import Combine
 
 /// Foreground receive-only transport. All mutable state and callbacks run on the main queue.
-/// No TX, frequency changes, or arbitrary command entry are exposed.
+/// Explicit frequency and mode/filter controls; no TX or arbitrary command entry.
 public final class RadioSession: ObservableObject {
     @Published public private(set) var status = "Disconnected"
     @Published public private(set) var active = false
@@ -11,6 +11,15 @@ public final class RadioSession: ObservableObject {
     @Published public private(set) var receivedCommands = 0
     @Published public private(set) var audioPackets = 0
     @Published public private(set) var frequency = ""
+    @Published public private(set) var radioState = RadioSnapshot()
+    public func tune(_ hz: Int, vfoB: Bool = false) {
+        guard active, loginSent, let cmd = radioState.frequencyCommand(hz, vfoB: vfoB) else { return }
+        sendCommand(cmd)
+    }
+    public func selectDropdown(_ name: String, value: String) {
+        guard active, loginSent, let cmd = radioState.dropdownCommand(name, value: value) else { return }
+        sendCommand(cmd)
+    }
     @Published public private(set) var serverStateReceived = false
     @Published public private(set) var transport = ""
     public var onRXAudio: ((Data, String) -> Void)?
@@ -59,6 +68,7 @@ public final class RadioSession: ObservableObject {
         mode = kind; transport = kind; status = "Connecting — " + kind
         started = now; lastData = now; lastHeartbeat = 0; lastPing = 0
         flowing = false; loginSent = false; commandReady = false; audioReady = false
+        radioState = RadioSnapshot(); serverStateReceived = false; frequency = ""
         resentSession = false; commandParser = TCPCommandParser(); audioParser = TCPAudioParser()
         let token = epoch
         let host = NWEndpoint.Host(station.host)
@@ -188,14 +198,19 @@ public final class RadioSession: ObservableObject {
             if text.hasPrefix("radio::frequency::") {
                 frequency = String(text.dropFirst("radio::frequency::".count).prefix(32))
             }
-            if raw.hasPrefix("chat::") || text == "radio::state-posted" {
+            var next = radioState
+            next.apply(raw)
+            if next != radioState { radioState = next }
+            if radioState.ready && !serverStateReceived {
                 serverStateReceived = true
-                status = "Radio state received — receive-only diagnostic"
+                status = "Radio state received — RX and tuning preview"
             }
         case .audio(let data):
             audioPackets += 1
             onRXAudio?(data, mode == "V10 UDP" ? "Opus" : "Speex")
         case .control(let value):
+            var next = radioState; next.applyControl(value)
+            if next != radioState { radioState = next }
             if value == 254 { finish("Station disconnected") }
         case .session(let sid):
             if loginSent, !resentSession, sid != user.lowercased() + "," + hash,
@@ -218,6 +233,7 @@ public final class RadioSession: ObservableObject {
     private func finish(_ reason: String) {
         clearSockets()
         target = nil; user = ""; hash = ""; active = false; status = reason
+        radioState = RadioSnapshot(); serverStateReceived = false; frequency = ""
         onEnded?()
     }
     public func disconnect() {

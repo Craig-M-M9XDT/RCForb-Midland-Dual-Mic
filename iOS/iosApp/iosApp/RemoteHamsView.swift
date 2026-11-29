@@ -180,7 +180,7 @@ struct RadioConnectionPanel: View {
     let connect: () -> Void
     @State private var confirm = false
     var body: some View {
-        Section("Receive-only connection test") {
+        Section("Radio connection") {
             Text(session.status)
             if session.active {
                 Text(session.stationName + " · " + session.transport)
@@ -200,7 +200,8 @@ struct RadioConnectionPanel: View {
                 Slider(value: $playback.volume, in: 0...1)
                 Text("Choose your Bluetooth speaker in iOS Control Centre.").font(.caption)
             }
-            Text("Receive only. Tuning and PTT are disabled.").font(.caption)
+            if session.active && session.serverStateReceived { RadioControlsView(session: session) }
+            Text("Transmission remains disabled.").font(.caption)
         }
         .confirmationDialog("Connect to this station?", isPresented: $confirm, titleVisibility: .visible) {
             Button("Connect to trusted station") { connect() }
@@ -209,5 +210,71 @@ struct RadioConnectionPanel: View {
             Text("Legacy RCForb station links are not encrypted. The station receives your username and password hash. Connect only to a station you trust; the public directory is not authenticated.")
         }
         .onDisappear { if session.active && session.stationName == station.name { session.disconnect() } }
+    }
+}
+
+struct RadioControlsView: View {
+    @ObservedObject var session: RadioSession
+    @State private var inputA = ""
+    @State private var inputB = ""
+    @State private var step = 100
+    var body: some View {
+        let state = session.radioState
+        VStack(alignment: .leading, spacing: 12) {
+            Text(state.radioName.isEmpty ? "Remote radio" : state.radioName).font(.headline)
+            Text("Station access: " + state.access.rawValue).font(.caption)
+            Text(state.pttGranted ? "Server PTT grant reported" : "No server PTT grant").font(.caption)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("VFO A").font(.caption)
+                Text(state.frequencyA.map { String(format: "%.6f MHz", Double($0)/1e6) } ?? "—")
+                    .font(.system(.title2, design: .monospaced)).bold()
+                ProgressView(value: state.meterA, total: 19)
+                Text(state.meterALabel).font(.caption)
+            }
+            if let b = state.frequencyB {
+                Text("VFO B   " + String(format: "%.6f MHz", Double(b)/1e6)).font(.system(.body, design: .monospaced))
+                ProgressView(value: state.meterB, total: 19)
+                Text(state.meterBLabel).font(.caption)
+            }
+            Picker("Step (Hz)", selection: $step) {
+                ForEach([10,100,1000,5000,10000], id: \.self) { Text(String($0)).tag($0) }
+            }
+            HStack {
+                Button("−") { if let hz = state.frequencyA { session.tune(hz-step) } }.buttonStyle(.bordered)
+                Button("+") { if let hz = state.frequencyA { session.tune(hz+step) } }.buttonStyle(.bordered)
+                TextField("VFO A Hz", text: $inputA).keyboardType(.numberPad)
+                Button("Set A") { if let hz = Int(inputA) { session.tune(hz) } }.buttonStyle(.bordered)
+            }.disabled(!state.canTune || state.frequencyA == nil)
+            if state.frequencyB != nil {
+                HStack {
+                    TextField("VFO B Hz", text: $inputB).keyboardType(.numberPad)
+                    Button("Set B") { if let hz = Int(inputB) { session.tune(hz, vfoB: true) } }.buttonStyle(.bordered)
+                }.disabled(!state.canTune)
+            }
+            ForEach(state.dropdowns.keys.sorted(), id: \.self) { name in
+                if let choices = state.choices[name], choices.contains(where: { state.dropdownCommand(name,value:$0) != nil }) {
+                    Menu(name + ": " + (state.dropdowns[name] ?? "")) {
+                        ForEach(Array(Set(choices)).sorted(), id: \.self) { value in
+                            Button(value) { session.selectDropdown(name, value: value) }
+                        }
+                    }
+                } else {
+                    LabeledContent(name, value: state.dropdowns[name] ?? "")
+                }
+            }
+            if !state.canTune { Text("Tuning requires confirmed radio-open status and no active TX indication.").font(.caption).foregroundStyle(.secondary) }
+            ForEach(state.meters.keys.sorted(), id: \.self) { name in
+                LabeledContent(name, value: String(format: "%.1f", state.meters[name] ?? 0))
+            }
+            ForEach(state.sliders.keys.sorted(), id: \.self) { name in
+                LabeledContent(name, value: String(format: "%.1f", state.sliders[name] ?? 0))
+            }
+            ForEach(state.statuses.keys.sorted(), id: \.self) { name in
+                Label(name, systemImage: state.statuses[name] == true ? "circle.fill" : "circle")
+            }
+            ForEach(state.messages.keys.sorted(), id: \.self) { name in
+                LabeledContent(name, value: state.messages[name] ?? "")
+            }
+        }
     }
 }
