@@ -30,11 +30,12 @@ public final class RadioDecoder {
         var pcm = [Int16](repeating: 0, count: cap)
         let n = packet.withUnsafeBytes { input in
             pcm.withUnsafeMutableBufferPointer { output -> Int32 in
-                let bytes = input.bindMemory(to: UInt8.self).baseAddress
+                guard let bytes = input.bindMemory(to: UInt8.self).baseAddress,
+                      let pcmBase = output.baseAddress else { return -1 }
                 if let opus = opus {
-                    return opus_decode(opus, bytes, Int32(packet.count), output.baseAddress, Int32(cap), 0)
+                    return opus_decode(opus, bytes, Int32(packet.count), pcmBase, Int32(cap), 0)
                 }
-                return rc_speex_decode(speex, bytes, Int32(packet.count), output.baseAddress, Int32(cap))
+                return rc_speex_decode(speex, bytes, Int32(packet.count), pcmBase, Int32(cap))
             }
         }
         guard n > 0, n <= cap else { throw CodecError.invalidPacket }
@@ -80,8 +81,9 @@ public final class RadioEncoder {
         let count=Int32(pcm.count)
         let n=pcm.withUnsafeMutableBufferPointer { samples in
             bytes.withUnsafeMutableBufferPointer { output -> Int32 in
-                if let opus=opus { return opus_encode(opus,samples.baseAddress,count,output.baseAddress,capacity) }
-                return rc_speex_encode(speex,samples.baseAddress,count,output.baseAddress,capacity)
+                guard let sampleBase = samples.baseAddress, let outputBase = output.baseAddress else { return -1 }
+                if let opus=opus { return opus_encode(opus,sampleBase,count,outputBase,capacity) }
+                return rc_speex_encode(speex,sampleBase,count,outputBase,capacity)
             }
         }
         guard n > 0, n <= capacity else { throw CodecError.encodeFailed }
