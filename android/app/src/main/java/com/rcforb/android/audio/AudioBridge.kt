@@ -182,7 +182,8 @@ class AudioBridge {
             track.write(ByteArray(merged.size), 0, merged.size, AudioTrack.WRITE_NON_BLOCKING)
             return
         }
-        track.write(merged, 0, merged.size, AudioTrack.WRITE_NON_BLOCKING)
+        if (midlandRequired) track.write(merged, 0, merged.size, AudioTrack.WRITE_NON_BLOCKING)
+        else track.write(merged, 0, merged.size)
     }
 
     @android.annotation.SuppressLint("MissingPermission")
@@ -230,7 +231,7 @@ class AudioBridge {
                 var readCount = 0
                 val routeDeadline = SystemClock.elapsedRealtime() + 1000L
                 var routeConfirmed = false
-                while (isActive && isTXActive && audioRecord === record && isActive) {
+                while (isActive && isTXActive && audioRecord === record) {
                     val read = try { record.read(buffer, 0, buffer.size) } catch (_: Exception) { -1 }
                     if (audioRecord !== record || !isTXActive) break
                     if (read <= 0 || (strict && record.routedDevice?.id != expectedInput?.id)) {

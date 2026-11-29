@@ -33,9 +33,13 @@ class MainActivity : FragmentActivity() {
     private var resumed = false
     private lateinit var midland: MidlandPttController
     private lateinit var midlandAudio: MidlandAudioRoute
-    private val microphonePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
-    private val bluetoothPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (::midland.isInitialized && granted) midland.connect()
+    private fun requiredPermissions(): Array<String> = if (Build.VERSION.SDK_INT >= 31)
+        arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.RECORD_AUDIO)
+        else arrayOf(Manifest.permission.RECORD_AUDIO)
+    private val midlandPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { _ ->
+        if (::midland.isInitialized && requiredPermissions().all {
+                ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
+            }) midland.connect()
         else if (::midland.isInitialized) midland.permissionDenied()
     }
 
@@ -70,14 +74,15 @@ class MainActivity : FragmentActivity() {
                 vm = viewModel
                 RCForbApp(viewModel, hardwarePtt, midland, midlandAudio,
                     enablePtt = {
-                        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
-                            microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
-                        else if (midlandAudio.ready) midland.arm()
+                        if (midlandAudio.ready && vm?.pttRequested?.value == false &&
+                            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+                            midland.arm()
                     }) {
-                    if (Build.VERSION.SDK_INT >= 31 && ContextCompat.checkSelfPermission(this,
-                            Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
-                        bluetoothPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
-                    } else midland.connect()
+                    val missing = requiredPermissions().filter {
+                        ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+                    }
+                    if (missing.isNotEmpty()) midlandPermissions.launch(missing.toTypedArray())
+                    else midland.connect()
                 }
             }
         }
@@ -193,7 +198,7 @@ fun RCForbApp(vm: ConnectionManagerViewModel, hardwarePtt: HardwarePttController
             ConnectionState.AUTHENTICATING -> LoadingView("Authenticating...")
             ConnectionState.AUTHENTICATED -> LobbyScreen(vm)
             ConnectionState.CONNECTING -> LoadingView("Connecting to station...")
-            ConnectionState.CONNECTED -> RadioScreen(vm, hardwareOwnsPtt = midland.armed)
+            ConnectionState.CONNECTED -> RadioScreen(vm, hardwareOwnsPtt = midland.connected)
         }
     }
 }
