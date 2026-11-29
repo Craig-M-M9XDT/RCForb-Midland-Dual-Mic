@@ -1,14 +1,6 @@
 import SwiftUI
 import UIKit
-import Shared
 import MidlandPTT
-
-struct ComposeView: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> UIViewController {
-        MainViewControllerKt.MainViewController()
-    }
-    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
-}
 
 struct ContentView: View {
     @StateObject private var mic = MidlandBluetooth()
