@@ -1,3 +1,15 @@
+# M9XDT MidlandPTT — independent repository
+
+The canonical standalone Android and iOS integrations are now maintained at [M9XDT-MidlandPTT](https://github.com/Craig-M-M9XDT/M9XDT-MidlandPTT), GPL-3.0-only, credited to Craig M (M9XDT).
+
+- [Android Kotlin library](https://github.com/Craig-M-M9XDT/M9XDT-MidlandPTT/tree/android)
+- [iOS Swift package](https://github.com/Craig-M-M9XDT/M9XDT-MidlandPTT/tree/ios)
+- [Copyright and provenance](https://github.com/Craig-M-M9XDT/M9XDT-MidlandPTT/blob/main/COPYRIGHT.md)
+
+The earlier branches and notices below are retained as historical development references. This migration does not relicense upstream RCForb or revoke earlier permissions.
+
+---
+
 # Dedicated M9XDT Midland integration branches
 
 The separately extracted integration is now maintained and offered under GPL-3.0-only in the following branches, with copyright and provenance notices crediting Craig M (M9XDT):
