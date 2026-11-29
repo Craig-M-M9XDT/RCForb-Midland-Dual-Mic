@@ -1,0 +1,154 @@
+import SwiftUI
+import RCForbCore
+
+@MainActor
+final class RemoteHamsModel: ObservableObject {
+    @Published var username = ""
+    @Published var password = ""
+    @Published var authenticated = false
+    @Published var busy = false
+    @Published var stations: [RemoteStation] = []
+    @Published var error: String?
+    @Published var search = ""
+    private var passwordMD5: String?
+    private let api = RemoteHamsClient()
+    private var generation = 0
+    private var task: Task<Void, Never>?
+
+    func login() {
+        guard !busy, !username.isEmpty, !password.isEmpty else { return }
+        generation += 1
+        let token = generation
+        let user = username
+        let hash = RemoteHamsProtocol.md5(password)
+        password = ""
+        busy = true
+        error = nil
+        task = Task {
+            do {
+                try await api.authenticate(user: user, passwordMD5: hash)
+                guard token == generation, !Task.isCancelled else { return }
+                passwordMD5 = hash
+                authenticated = true
+                busy = false
+                refresh()
+            } catch {
+                guard token == generation, !Task.isCancelled else { return }
+                self.error = error.localizedDescription
+                busy = false
+            }
+        }
+    }
+
+    func refresh() {
+        guard authenticated, !busy else { return }
+        generation += 1
+        let token = generation
+        busy = true
+        error = nil
+        task = Task {
+            do {
+                let fetched = try await api.stations()
+                guard token == generation, !Task.isCancelled else { return }
+                // Duplicate IDs can occur in a remote feed. Keep the first entry.
+                var seen = Set<String>()
+                stations = fetched.filter { seen.insert($0.id).inserted }
+            } catch {
+                guard token == generation, !Task.isCancelled else { return }
+                self.error = error.localizedDescription
+            }
+            if token == generation { busy = false }
+        }
+    }
+
+    func logout() {
+        generation += 1
+        task?.cancel()
+        task = nil
+        passwordMD5 = nil
+        password = ""
+        stations = []
+        authenticated = false
+        busy = false
+        error = nil
+    }
+
+    var filtered: [RemoteStation] {
+        guard !search.isEmpty else { return stations }
+        return stations.filter { station in
+            [station.name, station.radioModel, station.country, station.grid, station.description]
+                .contains { $0.localizedCaseInsensitiveContains(search) }
+        }
+    }
+}
+
+struct RemoteHamsView: View {
+    @StateObject private var model = RemoteHamsModel()
+    var body: some View {
+        NavigationStack {
+            if model.authenticated {
+                List {
+                    if let error = model.error { Text(error).foregroundStyle(.red) }
+                    if model.busy { ProgressView("Loading stations…") }
+                    if !model.busy && model.stations.isEmpty {
+                        Text("No online stations returned. Try Refresh.")
+                    }
+                    Section("\(model.filtered.count) online stations") {
+                        ForEach(model.filtered) { station in
+                            NavigationLink {
+                                Form {
+                                    Section("Station") {
+                                        Text(station.name)
+                                        Text(station.radioModel)
+                                        Text(station.description)
+                                        Text(station.country + " " + station.grid)
+                                        Text("Host: " + station.host)
+                                        Text("Command port: \(station.port)")
+                                        Text("VoIP port: \(station.voipPort)")
+                                    }
+                                    Section("Development preview") {
+                                        Text("V7/V10 station connection, audio and transmit control are not implemented yet. No radio connection is made from this screen.")
+                                    }
+                                }.navigationTitle(station.name)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(station.name).font(.headline)
+                                    Text([station.radioModel, station.country, station.grid].filter { !$0.isEmpty }.joined(separator: " · "))
+                                        .font(.subheadline).foregroundStyle(.secondary)
+                                    if !station.description.isEmpty { Text(station.description).font(.caption).lineLimit(2) }
+                                }
+                            }
+                        }
+                    }
+                }
+                .searchable(text: $model.search, prompt: "Search stations")
+                .navigationTitle("RCForb stations")
+                .toolbar {
+                    ToolbarItem(placement: .navigationBarLeading) { Button("Sign out") { model.logout() } }
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Button { model.refresh() } label: { Image(systemName: "arrow.clockwise") }.disabled(model.busy)
+                    }
+                }
+            } else {
+                Form {
+                    Section("RemoteHams account") {
+                        TextField("Username", text: $model.username)
+                            .textContentType(.username)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        SecureField("Password", text: $model.password).textContentType(.password)
+                        Button("Sign in") { model.login() }
+                            .disabled(model.busy || model.username.isEmpty || model.password.isEmpty)
+                        if model.busy { ProgressView("Signing in…") }
+                        if let error = model.error { Text(error).foregroundStyle(.red) }
+                    }
+                    Section("About this preview") {
+                        Text("Login and station discovery only. The Midland tab tests physical PTT without transmitting.")
+                        Text("Passwords are not stored. Authentication uses HTTPS; the legacy public station feed uses HTTP.").font(.caption)
+                    }
+                }
+                .navigationTitle("RCForb")
+            }
+        }
+    }
+}

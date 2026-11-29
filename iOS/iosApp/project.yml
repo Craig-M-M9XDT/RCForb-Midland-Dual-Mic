@@ -30,6 +30,8 @@ settings:
 packages:
   MidlandPTT:
     path: ../../integrations/MidlandPTT-Swift
+  RCForbCore:
+    path: ../RCForbCore
 
 targets:
   iosApp:
@@ -56,6 +58,7 @@ targets:
         SWIFT_INSTALL_OBJC_HEADER: NO
     dependencies:
       - package: MidlandPTT
+      - package: RCForbCore
       - framework: Shared.framework
         embed: true
         codeSign: true

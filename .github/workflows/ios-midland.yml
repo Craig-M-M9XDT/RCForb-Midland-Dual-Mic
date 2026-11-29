@@ -21,6 +21,8 @@ jobs:
           java-version: '17'
       - name: Swift package tests
         run: swift test --package-path integrations/MidlandPTT-Swift
+      - name: RCForb protocol and lobby tests
+        run: swift test --package-path iOS/RCForbCore
       - name: Build RCForb iOS simulator diagnostic
         run: |
           chmod +x iOS/gradlew

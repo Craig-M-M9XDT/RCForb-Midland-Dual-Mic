@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		F20000000000000000000003 /* RCForbCore in Frameworks */ = {isa = PBXBuildFile; productRef = F20000000000000000000002; };
+		F20000000000000000000005 /* RemoteHamsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000000000000000000004; };
 		F10000000000000000000003 /* MidlandPTT in Frameworks */ = {isa = PBXBuildFile; productRef = F10000000000000000000002 /* MidlandPTT */; };
 		307C2654CD5972A25FB7FD87 /* iOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 668CECA83ACC03A83C85A623 /* iOSApp.swift */; };
 		4E77AFD5C2B00E927573D493 /* Shared.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0BCACD5445C37FEB9733A013 /* Shared.framework */; };
@@ -29,6 +31,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		F20000000000000000000004 /* RemoteHamsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteHamsView.swift; sourceTree = "<group>"; };
 		0BCACD5445C37FEB9733A013 /* Shared.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = Shared.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		668CECA83ACC03A83C85A623 /* iOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp.swift; sourceTree = "<group>"; };
 		86038AE1032E284E79B32AD6 /* iosApp.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = iosApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -42,6 +45,7 @@
 			files = (
 				4E77AFD5C2B00E927573D493 /* Shared.framework in Frameworks */,
 				F10000000000000000000003 /* MidlandPTT in Frameworks */,
+				F20000000000000000000003 /* RCForbCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -52,6 +56,7 @@
 			isa = PBXGroup;
 			children = (
 				CE8509E5A49E4A5CAAEB3ADB /* ContentView.swift */,
+				F20000000000000000000004 /* RemoteHamsView.swift */,
 				668CECA83ACC03A83C85A623 /* iOSApp.swift */,
 			);
 			path = iosApp;
@@ -101,6 +106,7 @@
 			name = iosApp;
 			packageProductDependencies = (
 				F10000000000000000000002 /* MidlandPTT */,
+				F20000000000000000000002 /* RCForbCore */,
 			);
 			productName = iosApp;
 			productReference = 86038AE1032E284E79B32AD6 /* iosApp.app */;
@@ -131,6 +137,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				F10000000000000000000001 /* XCLocalSwiftPackageReference */,
+				F20000000000000000000001 /* XCLocalSwiftPackageReference */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 94C98B8B3A2BFC1966447269 /* Products */;
@@ -171,6 +178,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				56B0305B5D3847FC6B326502 /* ContentView.swift in Sources */,
+				F20000000000000000000005 /* RemoteHamsView.swift in Sources */,
 				307C2654CD5972A25FB7FD87 /* iOSApp.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -178,9 +186,11 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCLocalSwiftPackageReference section */
+		F20000000000000000000001 /* XCLocalSwiftPackageReference */ = {isa = XCLocalSwiftPackageReference; relativePath = "../RCForbCore"; };
 		F10000000000000000000001 /* XCLocalSwiftPackageReference */ = {isa = XCLocalSwiftPackageReference; relativePath = "../../integrations/MidlandPTT-Swift"; };
 /* End XCLocalSwiftPackageReference section */
 /* Begin XCSwiftPackageProductDependency section */
+		F20000000000000000000002 /* RCForbCore */ = {isa = XCSwiftPackageProductDependency; package = F20000000000000000000001; productName = RCForbCore; };
 		F10000000000000000000002 /* MidlandPTT */ = {isa = XCSwiftPackageProductDependency; package = F10000000000000000000001; productName = MidlandPTT; };
 /* End XCSwiftPackageProductDependency section */
 /* Begin XCBuildConfiguration section */

@@ -15,7 +15,7 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var phase
     var body: some View {
         TabView {
-            ComposeView()
+            RemoteHamsView()
                 .tabItem { Label("RCForb", systemImage: "radio") }
             NavigationStack {
                 List {
@@ -33,7 +33,7 @@ struct ContentView: View {
                         }
                     }
                     Section("About") {
-                        Text("Experimental GATT diagnostic. Radio login, remote audio and station control are not yet implemented in the iOS port.")
+                        Text("Experimental GATT diagnostic. Login and lobby are available in the RCForb tab; remote audio and station control are not yet implemented.")
                     }
                 }.navigationTitle("Midland PTT")
             }
