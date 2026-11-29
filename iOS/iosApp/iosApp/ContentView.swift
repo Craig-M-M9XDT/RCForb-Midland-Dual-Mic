@@ -20,6 +20,7 @@ struct ContentView: View {
                         Text("Last packet: " + mic.lastPacket).font(.caption.monospaced())
                         Text(mic.verified ? "PTT pair detected" : mic.pollPairDetected ? "Polled PTT pair detected — diagnostic only" : "Press/release test required")
                         Text("GATT reads: \(mic.readCount)").font(.caption)
+                        Text("Registration ACK: "+(mic.registrationStatus.map{String(format:"0x%02X",$0)} ?? "Not received")).font(.caption.monospaced())
                         Toggle("Reverse PTT", isOn: $mic.reversed)
                         Button("Scan for microphone") { mic.scan() }
                         Button("Disconnect", role: .destructive) { mic.disconnect() }
