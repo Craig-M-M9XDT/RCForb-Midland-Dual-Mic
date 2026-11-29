@@ -7,12 +7,28 @@ public enum MidlandGAIA {
     public static let responseUUID = "00001102-D102-11E1-9B23-00025B00A5A5"
     public static let dataUUID = "00001103-D102-11E1-9B23-00025B00A5A5"
     public static let subscribe = Data([0x00,0x0A,0x40,0x01,0x0B])
-    /// GAIA application acknowledgement, not ATT write completion.
-    public static func registrationAcknowledgement(_ packet:Data)->UInt8? {
-        let b=Array(packet)
-        guard b.count>=5,Array(b.prefix(4)) == [0,10,192,1] else{return nil}
-        return b[4]
+    /// GAIA application acknowledgement, independent of ATT write completion.
+    public static func registrationAcknowledgement(_ packet: Data) -> UInt8? {
+        let bytes = Array(packet)
+        guard bytes.count >= 5, bytes.prefix(4).elementsEqual([0x00, 0x0A, 0xC0, 0x01]) else {
+            return nil
+        }
+        return bytes[4]
     }
+
+    struct Registration {
+        private(set) var status: UInt8?
+        var acceptsEvents: Bool { status == 0 }
+
+        mutating func observe(_ status: UInt8) -> Bool {
+            // A rejection stays in force until the next connection. A duplicate
+            // response cannot turn a rejected registration into an accepted one.
+            guard self.status != status, self.status == nil || self.status == 0 else { return false }
+            self.status = status
+            return true
+        }
+    }
+
     public static func userAction(_ packet: Data) -> UInt8? {
         let b = Array(packet)
         guard b.count == 7, Array(b.prefix(6)) == [0,10,64,3,11,64] else { return nil }

@@ -18,6 +18,20 @@ final class PTTGateTests: XCTestCase {
         XCTAssertTrue(gate.press(.touch, eligible:true, now:5))
         gate.grant(); XCTAssertTrue(gate.expired(now:65))
     }
+    func testGrantAtOrAfterDeadlineCannotStartTX() {
+        var gate = PTTGate()
+        XCTAssertFalse(gate.grant(now: 0))
+        XCTAssertTrue(gate.press(.touch, eligible: true, now: 1))
+        XCTAssertFalse(gate.grant(now: 3))
+        XCTAssertFalse(gate.grant(now: 3.1))
+        XCTAssertFalse(gate.granted)
+        XCTAssertTrue(gate.release(.touch, now: 3.1))
+        XCTAssertTrue(gate.press(.touch, eligible: true, now: 4))
+        XCTAssertTrue(gate.grant(now: 5.99))
+        XCTAssertFalse(gate.grant(now: 6))
+        XCTAssertTrue(gate.granted)
+    }
+
     func testV7Frames() {
         XCTAssertEqual(RadioWire.pttMarker,Data([3,0,0,0,1,0,0,0,0,0,80,84,84]))
         XCTAssertEqual(RadioWire.tcpAudio(Data([1,2])),Data([2,0,0,0,2,0,0,0,0,0,1,2]))
