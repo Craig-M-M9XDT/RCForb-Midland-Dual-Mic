@@ -1,0 +1,17 @@
+# Midland PTT developer integration (M9XDT)
+
+Independent experimental implementation based on static analysis of CBTalk Android 2.3.3 and iOS 2.1.8. No original app binary or proprietary source is distributed. Physical tests are pending. No additional redistribution licence is asserted here; confirm applicable permissions with the author before incorporating into a commercial app.
+
+## Android (for Ria / PocketSDR)
+The canonical, compiled RCForb implementation lives in:
+- [GAIA RFCOMM parser](../android/app/src/main/java/com/rcforb/android/MidlandGaiaProtocol.kt)
+- [Bluetooth controller](../android/app/src/main/java/com/rcforb/android/MidlandPttController.kt)
+- [Audio route controller](../android/app/src/main/java/com/rcforb/android/audio/MidlandAudioRoute.kt)
+
+These three source files are independently usable with Android and Compose runtime, with host callbacks. The Android controller accepts start/stop and link/unlink callbacks. Supply the host app's actual PTT request function, enforce ownership, station connection, permissions, safe release, and check routed microphone before sending audio. The route controller uses Android 12+ communication audio. See [Android notes](../android/HARDWARE-PTT.md). Generic audio code remains host-specific; no claim of a drop-in AAR yet.
+
+## iOS (for Marcus / SmartSDR)
+[Swift package](MidlandPTT-Swift) contains GATT decoder and experimental CoreBluetooth transport. Add as a local package or copy to a dedicated package repo. Call scan(), select the actual device, inspect PTT notifications. onEdge and onInvalidated are diagnostic callbacks; the host MUST add explicit arming, a verified audio path, TX ownership, station connection and lifecycle interlocks before mapping them to RF. iOS audio session and remote-radio networking are separate work. Disconnect when the app goes inactive. The actual GAIA service UUID is deliberately not hard-coded; discover characteristics together in the same service. The GATT transport is untested on hardware.
+
+## Protocol
+Vendor 000A, register 4001, user action 0B, notification 4003. Normal events 4072 / 4073, reversed 4070 / 4071. GATT registration: 00 0A 40 01 0B. RFCOMM registration: FF 01 00 01 00 0A 40 01 0B. See tests for reconstructed vectors. Not live captures. 

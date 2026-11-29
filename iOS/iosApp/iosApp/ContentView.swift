@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import Shared
+import MidlandPTT
 
 struct ComposeView: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIViewController {
@@ -10,8 +11,36 @@ struct ComposeView: UIViewControllerRepresentable {
 }
 
 struct ContentView: View {
+    @StateObject private var mic = MidlandBluetooth()
+    @Environment(\.scenePhase) private var phase
     var body: some View {
-        ComposeView()
-            .ignoresSafeArea(edges: .all)
+        TabView {
+            ComposeView()
+                .tabItem { Label("RCForb", systemImage: "radio") }
+            NavigationStack {
+                List {
+                    Section("Midland diagnostics — no RF transmission") {
+                        Text(mic.status)
+                        Text("Last packet: " + mic.lastPacket).font(.caption.monospaced())
+                        Text(mic.verified ? "PTT pair detected" : "Press/release test required")
+                        Toggle("Reverse PTT", isOn: $mic.reversed)
+                        Button("Scan for microphone") { mic.scan() }
+                        Button("Disconnect", role: .destructive) { mic.disconnect() }
+                    }
+                    Section("Select your Midland device") {
+                        ForEach(mic.devices) { device in
+                            Button(device.name) { mic.connect(device.id) }
+                        }
+                    }
+                    Section("About") {
+                        Text("Experimental GATT diagnostic. Radio login, remote audio and station control are not yet implemented in the iOS port.")
+                    }
+                }.navigationTitle("Midland PTT")
+            }
+            .tabItem { Label("Midland", systemImage: "mic") }
+        }
+        .onChange(of: phase) { next in
+            if next != .active { mic.disconnect() }
+        }
     }
 }

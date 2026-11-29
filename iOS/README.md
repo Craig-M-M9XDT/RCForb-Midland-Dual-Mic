@@ -106,3 +106,7 @@ mirror `../android/app/src/main/java/com/rcforb/android/` minus
 android-specific imports — same UI, networking, protocol, models, services.
 Audio/codec/persistence will be `expect`/`actual`-paired with the iosMain
 implementations.
+
+## Midland diagnostic milestone
+
+The Midland tab uses the local Swift package under `../integrations/MidlandPTT-Swift`. Scan, explicitly select the microphone, and observe raw packets and PTT down/up; no remote TX is possible from the diagnostic. GATT service discovery and notification ordering remain experimental until a physical iPhone test. The original RCForb scaffold is retained; login, V7/V10 station connections, codec/audio and radio UI are not yet ported. The CI workflow builds a simulator artifact, not a signed device IPA.
