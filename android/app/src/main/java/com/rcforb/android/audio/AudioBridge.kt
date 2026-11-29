@@ -37,6 +37,8 @@ class AudioBridge {
     @Volatile private var audioRecord: AudioRecord? = null
     @Volatile private var midlandRequired = false
     @Volatile private var midlandInput: AudioDeviceInfo? = null
+    @Volatile private var wiredInput: AudioDeviceInfo? = null
+    fun setWiredInput(device: AudioDeviceInfo?) { stopTX(); wiredInput = device }
     @Volatile private var midlandOutput: AudioDeviceInfo? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     var onTxAudioFailure: (() -> Unit)? = null
@@ -220,8 +222,8 @@ class AudioBridge {
             Log.i("AudioBridge", "AudioRecord created: state=${audioRecord?.state}, rate=$txSampleRate, frame=$txFrame")
             val record = requireNotNull(audioRecord)
             check(record.state == AudioRecord.STATE_INITIALIZED)
-            val expectedInput = midlandInput
-            val strict = midlandRequired
+            val expectedInput = if (midlandRequired) midlandInput else wiredInput
+            val strict = midlandRequired || expectedInput != null
             if (strict) check(expectedInput != null && record.setPreferredDevice(expectedInput))
             record.startRecording()
             check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING)

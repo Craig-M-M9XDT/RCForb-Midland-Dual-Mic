@@ -14,8 +14,8 @@ android {
         applicationId = "com.rcforb.android.midland"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.1.1-midland-legacy-preview"
+        versionCode = 4
+        versionName = "1.2.0-mobile-preview"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")

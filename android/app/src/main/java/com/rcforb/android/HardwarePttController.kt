@@ -33,6 +33,7 @@ class HardwarePttController(
     }
     private var foreground = false
     private var learning = false
+    private var integrated = prefs.getBoolean("integrated", false)
     private var candidate: Press? = null
     private var held: Press? = null
     private var transmitting = false
@@ -78,9 +79,11 @@ class HardwarePttController(
         refreshSession()
     }
 
-    fun learn() {
+    fun learnIntegrated() { learn(true) }
+    fun learn(allowIntegrated: Boolean = false) {
         release()
-        if (Build.VERSION.SDK_INT < 29) {
+        integrated = allowIntegrated
+        if (Build.VERSION.SDK_INT < 29 && !integrated) {
             status = "External key learning requires Android 10+"
             return
         }
@@ -88,7 +91,7 @@ class HardwarePttController(
         candidate = null
         handler.removeCallbacks(learnTimeout)
         handler.postDelayed(learnTimeout, 20000)
-        status = "Hold digital PTT for 1 second, then release"
+        status = if (integrated) "Hold wired PTT for 1 second, then release" else "Hold digital PTT for 1 second, then release"
         refreshSession()
     }
 
@@ -105,6 +108,7 @@ class HardwarePttController(
         release()
         cancelLearning()
         mapping = null
+        integrated = false
         prefs.edit().clear().apply()
         status = "Hardware PTT: not mapped"
         refreshSession()
@@ -127,7 +131,11 @@ class HardwarePttController(
         val detail = "${device?.name ?: "unknown"} code=${event.keyCode} scan=${event.scanCode}"
         Log.d("HardwarePTT", "$channel $detail action=${event.action} repeat=${event.repeatCount} id=${event.deviceId}")
         // Synthetic media clicks cannot be attributed to this microphone or prove held PTT.
-        if (Build.VERSION.SDK_INT < 29 || device == null || device.isVirtual || !device.isExternal) {
+        val allowedIntegrated = integrated && channel == "key" && event.scanCode > 0 &&
+            event.keyCode !in listOf(KeyEvent.KEYCODE_POWER,KeyEvent.KEYCODE_HOME,KeyEvent.KEYCODE_BACK,KeyEvent.KEYCODE_VOLUME_UP,KeyEvent.KEYCODE_VOLUME_DOWN,
+                KeyEvent.KEYCODE_ENTER,KeyEvent.KEYCODE_DPAD_CENTER,KeyEvent.KEYCODE_MENU)
+        val allowedExternal = Build.VERSION.SDK_INT >= 29 && device?.isExternal == true
+        if (device == null || device.isVirtual || (!allowedIntegrated && !allowedExternal)) {
             if (learning) status = "Unattributed event: $detail (not mapped)"
             return false
         }
@@ -143,7 +151,7 @@ class HardwarePttController(
                     !event.isCanceled && event.eventTime - down.downTime >= 300L) {
                     mapping = key
                     prefs.edit().putString("descriptor", key.descriptor).putInt("code", key.code)
-                        .putInt("scan", key.scan).putString("channel", key.channel).apply()
+                        .putInt("scan", key.scan).putString("channel", key.channel).putBoolean("integrated", integrated).apply()
                     cancelLearning()
                     status = "Mapped: $detail"
                     refreshSession()

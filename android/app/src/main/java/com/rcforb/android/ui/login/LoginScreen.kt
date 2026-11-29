@@ -4,6 +4,8 @@ import android.util.Log
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -117,7 +119,8 @@ fun LoginScreen(vm: ConnectionManagerViewModel) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(AppColors.SurfaceDark),
+            .background(AppColors.SurfaceDark)
+            .verticalScroll(rememberScrollState()),
         contentAlignment = Alignment.Center
     ) {
         when (mode) {

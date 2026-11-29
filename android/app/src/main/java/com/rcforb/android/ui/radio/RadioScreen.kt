@@ -13,6 +13,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -29,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -79,6 +85,11 @@ fun RadioScreen(vm: ConnectionManagerViewModel, hardwareOwnsPtt: Boolean = false
         ActivityResultContracts.RequestPermission()
     ) { granted -> hasMicPermission = granted }
 
+    if (LocalConfiguration.current.screenWidthDp < 720 || LocalConfiguration.current.screenHeightDp < 420) {
+        CompactRadio(vm, rs, si, isPTT, hardwareOwnsPtt, hasMicPermission,
+            requestMic = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) })
+        return
+    }
     Column(modifier = Modifier.fillMaxSize().background(AppColors.DarkPanel)) {
         // Top Bar
         TopBar(vm, si, showChat, volume, isFavorite,
@@ -763,5 +774,56 @@ private fun MarqueeText(
             softWrap = false,
             modifier = Modifier.horizontalScroll(scrollState)
         )
+    }
+}
+
+@Composable
+private fun CompactRadio(vm: ConnectionManagerViewModel, radio: RadioStateData?, server: ServerInfoData?,
+    transmitting: Boolean, hardwareOwnsPtt: Boolean, micAllowed: Boolean, requestMic: () -> Unit) {
+    var step by remember { mutableIntStateOf(100) }
+    var freq by remember { mutableStateOf("") }
+    var volume by remember { mutableFloatStateOf(0.5f) }
+    val station by vm.connectedStation.collectAsState()
+    var heldHere by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) { onDispose { if (heldHere) vm.sendPTT(false) } }
+    val narrow = LocalConfiguration.current.screenWidthDp < 500
+    Column(Modifier.fillMaxSize().background(AppColors.Background).padding(6.dp)) {
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            Text(station?.serverName ?: "Radio",color=AppColors.Cream,modifier=Modifier.weight(1f),maxLines=1)
+            TextButton(onClick={vm.disconnect()}) { Text("Disconnect") }
+        }
+        if (radio == null) Text("Waiting for radio state",color=AppColors.Cream)
+        else {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                Text(String.format(java.util.Locale.US,"%.6f MHz",radio.frequencyA/1000000.0),fontSize=if(narrow) 27.sp else AppColors.sp38,color=AppColors.Cream,fontWeight=FontWeight.Bold)
+                LinearProgressIndicator(progress={ (radio.smeterA/19).coerceIn(0.0,1.0).toFloat() },modifier=Modifier.fillMaxWidth())
+                Text(radio.smeterALabel,color=AppColors.Cream)
+                if (radio.frequencyB>0) Text(String.format(java.util.Locale.US,"B %.6f MHz",radio.frequencyB/1000000.0),color=AppColors.Cream)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                    VFO_STEPS.forEach { (label,value) -> MetalButton(title=label,isOn=step==value) { step=value } }
+                }
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Button(onClick={vm.sendCommand(CommandParser.setFrequencyA((radio.frequencyA-step).toString()))},enabled=!transmitting) {Text("−")}
+                    OutlinedTextField(freq,{freq=it.filter(Char::isDigit).take(10)},modifier=Modifier.weight(1f),label={Text("Hz")},singleLine=true)
+                    Button(onClick={freq.toIntOrNull()?.takeIf{it>0}?.let{vm.sendCommand(CommandParser.setFrequencyA(it.toString()))}},enabled=!transmitting) {Text("Set")}
+                    Button(onClick={vm.sendCommand(CommandParser.setFrequencyA((radio.frequencyA+step).toString()))},enabled=!transmitting) {Text("+")}
+                }
+                radio.dropdownOrder.forEach { name ->
+                    Text(name,color=AppColors.Cream)
+                    MetalDropdown(value=radio.dropdowns[name].orEmpty(),options=radio.dropdownLists[name].orEmpty()) {
+                        if (!transmitting) vm.sendCommand(CommandParser.setDropdown(name,it))
+                    }
+                }
+                Text("Volume",color=AppColors.Cream)
+                Slider(value=volume,onValueChange={volume=it;vm.audioBridge.setVolume(it)})
+                if (radio.sliderOrder.isNotEmpty()) CompactSlidersPanel(radio,vm)
+            }
+            if (hardwareOwnsPtt) Text("Midland hardware PTT",color=AppColors.Cream)
+            else if (!micAllowed) Button(onClick=requestMic,modifier=Modifier.fillMaxWidth()) {Text("Allow microphone")}
+            else PTTButton(transmitting) { down ->
+                if (down && !transmitting) heldHere=vm.sendPTT(true)
+                if (!down && heldHere) {heldHere=false;vm.sendPTT(false)}
+            }
+        }
     }
 }

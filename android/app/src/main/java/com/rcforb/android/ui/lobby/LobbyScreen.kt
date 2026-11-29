@@ -13,6 +13,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
+import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,6 +70,28 @@ fun LobbyScreen(vm: ConnectionManagerViewModel) {
         loading = false
     }
 
+    if (LocalConfiguration.current.screenWidthDp < 720) {
+        Column(Modifier.fillMaxSize().background(AppColors.Background).padding(8.dp)) {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Text("Stations",color=AppColors.Cream,modifier=Modifier.weight(1f))
+                TextButton(onClick={scope.launch{loading=true;vm.refreshLobby();loading=false}}) {Text("Refresh")}
+                TextButton(onClick={vm.logout()}) {Text("Logout")}
+            }
+            OutlinedTextField(search,{search=it},modifier=Modifier.fillMaxWidth(),label={Text("Search")},singleLine=true)
+            LazyColumn(Modifier.weight(1f)) {
+                items(filtered) { station ->
+                    Row(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(station.serverName,color=AppColors.Cream)
+                            Text(station.radioModel+" "+station.country,color=AppColors.MutedForeground)
+                        }
+                        Button(onClick={vm.connectToStation(station)}) {Text("Connect")}
+                    }
+                }
+            }
+        }
+        return
+    }
     Column(modifier = Modifier.fillMaxSize().background(AppColors.SurfaceDark)) {
         // Header
         Row(

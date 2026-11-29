@@ -1,6 +1,14 @@
 package com.rcforb.android
 
 import android.os.Bundle
+import android.content.pm.ActivityInfo
+import android.media.AudioManager
+import android.media.AudioDeviceInfo
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import android.os.Build
 import androidx.activity.result.contract.ActivityResultContracts
 import android.Manifest
@@ -67,6 +75,7 @@ class MainActivity : FragmentActivity() {
             }, stop = { vm?.sendPTT(false) },
             onLink = { address, name -> midlandAudio.select(address, name) },
             onUnlink = { midlandAudio.close() })
+        requestedOrientation = getSharedPreferences("layout", MODE_PRIVATE).getInt("orientation", ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
         enableEdgeToEdge()
         setContent {
             RCForbTheme {
@@ -110,6 +119,7 @@ class MainActivity : FragmentActivity() {
         resumed = false
         hardwarePtt.setForeground(false)
         midland.setForeground(false)
+        vm?.sendPTT(false)
         midland.disconnect()
         super.onPause()
     }
@@ -144,6 +154,7 @@ fun RCForbApp(vm: ConnectionManagerViewModel, hardwarePtt: HardwarePttController
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
+        DeviceOptions(vm, hardwarePtt, midland)
         // Error banner
         errorMessage?.let { error ->
             Row(
@@ -183,7 +194,7 @@ fun RCForbApp(vm: ConnectionManagerViewModel, hardwarePtt: HardwarePttController
             Text(midland.status, modifier = Modifier.fillMaxWidth().padding(horizontal = AppColors.dp8),
                 color = AppColors.Cream, fontSize = AppColors.sp13)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                TextButton(onClick = { if (midland.connected) midland.disconnect() else { hardwarePtt.clear(); connectMidland() } }) {
+                TextButton(onClick = { if (midland.connected) midland.disconnect() else { hardwarePtt.clear(); vm.audioBridge.setWiredInput(null); connectMidland() } }) {
                     Text(if (midland.connected) "Disconnect mic" else "Connect Midland")
                 }
                 TextButton(onClick = { midland.toggleReverse() }) { Text(if (midland.reversed) "Reversed" else "Normal") }
@@ -214,5 +225,46 @@ fun LoadingView(text: String) {
             color = AppColors.Cream,
             fontSize = AppColors.sp18
         )
+    }
+}
+
+@Composable
+private fun DeviceOptions(vm: ConnectionManagerViewModel, hardware: HardwarePttController, midland: MidlandPttController) {
+    val context = LocalContext.current
+    val activity = context as? android.app.Activity
+    val prefs = remember { context.getSharedPreferences("layout", android.content.Context.MODE_PRIVATE) }
+    var menu by remember { mutableStateOf(false) }
+    var wired by remember { mutableStateOf(false) }
+    var orientation by remember { mutableIntStateOf(prefs.getInt("orientation", ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)) }
+    val manager = remember { context.getSystemService(AudioManager::class.java) }
+    var ports by remember { mutableStateOf<List<AudioDeviceInfo>>(emptyList()) }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Box {
+            TextButton(onClick={menu=true}) { Text(when(orientation) { ActivityInfo.SCREEN_ORIENTATION_PORTRAIT -> "Portrait"; ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE -> "Landscape"; else -> "Auto rotate" }) }
+            DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
+                listOf("Auto" to ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, "Portrait" to ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,
+                    "Landscape" to ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE).forEach { (label,value) ->
+                    DropdownMenuItem(text={Text(label)},onClick={
+                        vm.sendPTT(false); hardware.release(); midland.disarm()
+                        orientation=value; prefs.edit().putInt("orientation",value).apply(); activity?.requestedOrientation=value; menu=false
+                    })
+                }
+            }
+        }
+        Box {
+            TextButton(enabled=!midland.connected,onClick={
+                ports = manager?.getDevices(AudioManager.GET_DEVICES_INPUTS)?.filter {
+                    it.type in listOf(AudioDeviceInfo.TYPE_WIRED_HEADSET,AudioDeviceInfo.TYPE_USB_HEADSET,AudioDeviceInfo.TYPE_USB_DEVICE,AudioDeviceInfo.TYPE_USB_ACCESSORY,AudioDeviceInfo.TYPE_BUILTIN_MIC)
+                }.orEmpty()
+                wired=true
+            }) { Text("Mic input") }
+            DropdownMenu(expanded=wired,onDismissRequest={wired=false}) {
+                DropdownMenuItem(text={Text("System default")},onClick={vm.sendPTT(false);vm.audioBridge.setWiredInput(null);wired=false})
+                ports.forEach { port ->
+                    DropdownMenuItem(text={Text(port.productName.toString()+" ("+port.id+")")},onClick={vm.sendPTT(false);vm.audioBridge.setWiredInput(port);wired=false})
+                }
+            }
+        }
+        TextButton(enabled=!midland.connected,onClick={hardware.learnIntegrated()}) { Text("Learn wired PTT") }
     }
 }
