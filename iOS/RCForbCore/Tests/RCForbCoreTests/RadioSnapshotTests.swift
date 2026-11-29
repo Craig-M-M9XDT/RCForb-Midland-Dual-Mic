@@ -46,4 +46,22 @@ final class RadioSnapshotTests: XCTestCase {
         s.apply("radio::button::TXd::1")
         XCTAssertFalse(s.canTune)
     }
+
+    func testReceiveControlsAndSliderRanges() {
+        var s=RadioSnapshot()
+        s.apply("radio::buttons::NB,TX,MOX")
+        s.apply("radio::sliders::RF Gain")
+        s.apply("radio::range::RF Gain::0,100,5")
+        s.apply("radio::slider::RF Gain::40")
+        XCTAssertNil(s.buttonCommand("NB"))
+        s.apply("radio::state-posted")
+        s.apply("radio::radio-open")
+        XCTAssertEqual(s.buttonCommand("NB"),"radio::button::NB::1")
+        XCTAssertNil(s.buttonCommand("TX"))
+        XCTAssertNil(s.buttonCommand("MOX"))
+        XCTAssertEqual(s.sliderCommand("RF Gain",value:42),"radio::slider::RF Gain::40.0")
+        XCTAssertNil(s.sliderCommand("RF Gain",value:101))
+        s.apply("radio::radio-in-use")
+        XCTAssertNil(s.sliderCommand("RF Gain",value:40))
+    }
 }
