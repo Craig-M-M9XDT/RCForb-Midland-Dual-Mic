@@ -367,7 +367,7 @@ private struct RadioDashboard: View {
                     Text(station.name);Text(station.host)
                     LabeledContent("Command port",value:String(station.port));LabeledContent("Audio port",value:String(station.voipPort))
                 }
-                Section("Receiver") { Text(playback.status);Text(playback.route);LabeledContent("Decoded",value:String(playback.decoded));LabeledContent("Dropped",value:String(playback.dropped));LabeledContent("Underruns",value:String(playback.underruns)) }
+                Section("Receiver") { Text(playback.status);Text(playback.route);LabeledContent("Decoded",value:String(playback.decoded));LabeledContent("Dropped",value:String(playback.dropped));LabeledContent("Underruns",value:String(playback.underruns));LabeledContent("Decoder errors",value:String(playback.decodeErrors));LabeledContent("Queue drops",value:String(playback.queueDrops));LabeledContent("Engine drops",value:String(playback.engineDrops));LabeledContent("Codec",value:playback.receiveCodec);LabeledContent("Packet duration",value:String(playback.packetMilliseconds)+" ms");LabeledContent("Queued audio",value:String(playback.queuedMilliseconds)+" ms") }
                 Section("Midland / live microphone") {
                     Text(mic.status);Button("Scan for Midland") { mic.scan() }
                     ForEach(mic.devices) { device in Button(device.name) { session.disarmTX();mic.connect(device.id) } }

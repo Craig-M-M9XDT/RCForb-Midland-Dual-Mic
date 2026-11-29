@@ -20,6 +20,12 @@ public final class RadioPlayback: ObservableObject {
     @Published public private(set) var micReady = false
     @Published public private(set) var microphoneLevel: Float = 0
     @Published public private(set) var underruns = 0
+    @Published public private(set) var decodeErrors = 0
+    @Published public private(set) var queueDrops = 0
+    @Published public private(set) var engineDrops = 0
+    @Published public private(set) var receiveCodec = "—"
+    @Published public private(set) var packetMilliseconds = 0
+    @Published public private(set) var queuedMilliseconds = 0
     @Published public private(set) var encodedPackets = 0
     @Published public private(set) var micStatus = "Microphone not configured"
     public var onMicLost: (() -> Void)?
@@ -165,7 +171,7 @@ public final class RadioPlayback: ObservableObject {
     }
     deinit { for observer in observers { NotificationCenter.default.removeObserver(observer) } }
     private func resetPlaybackQueue() {
-        prebufferTimer?.cancel();prebufferTimer=nil;epoch+=1;player.stop();pendingFrames=0
+        prebufferTimer?.cancel();prebufferTimer=nil;epoch+=1;player.stop();pendingFrames=0;queuedMilliseconds=0
     }
     private func recoverRX() {
         let now=ProcessInfo.processInfo.systemUptime
@@ -188,7 +194,7 @@ public final class RadioPlayback: ObservableObject {
             engine.prepare()
             try engine.start()
             player.volume=volume
-            enabled=true; status="Waiting for audio"; decoded=0; dropped=0; underruns=0
+            enabled=true; status="Waiting for audio"; decoded=0; dropped=0; underruns=0;decodeErrors=0;queueDrops=0;engineDrops=0;receiveCodec="—";packetMilliseconds=0;queuedMilliseconds=0
             updateRoute()
         } catch {
             stop()
@@ -215,38 +221,40 @@ public final class RadioPlayback: ObservableObject {
                 resetPlaybackQueue()
                 decoder=try RadioDecoder(codec)
             }
-            guard let pcm=try decoder?.decode(packet), !pcm.isEmpty else { return }
+            guard let pcm=try decoder?.decode(packet), !pcm.isEmpty else { decodeErrors+=1;dropped+=1;return }
+            receiveCodec=name;packetMilliseconds=pcm.count/48;decoded+=1
             if codec == .speex && speexFrames == 0 { speexFrames = min(10,max(1,pcm.count/960)) }
             if txOn { return }
             if !engine.isRunning && !phoneMode && !hfpMode { recoverRX() }
-            guard engine.isRunning else { dropped+=1;return }
-            // Bound latency; rebuffer instead of indefinitely accumulating stale audio.
-            if pendingFrames+pcm.count > 11520 { dropped+=1;resetPlaybackQueue() }
+            guard engine.isRunning else { dropped+=1;engineDrops+=1;return }
+            // Track node render completion, not Bluetooth hardware playback latency.
+            // Keep existing scheduled audio on overflow rather than flushing it.
+            if pendingFrames+pcm.count > 28800 { dropped+=1;queueDrops+=1;return }
             guard let buffer=AVAudioPCMBuffer(pcmFormat:format,frameCapacity:AVAudioFrameCount(pcm.count)),
                   let channel=buffer.floatChannelData?[0] else { return }
             buffer.frameLength=AVAudioFrameCount(pcm.count)
             for i in pcm.indices { channel[i]=Float(pcm[i])/32768 }
-            pendingFrames+=pcm.count; decoded+=1
-            if decoded==1 { status="Receiving "+name }
+            pendingFrames+=pcm.count;queuedMilliseconds=pendingFrames/48
+            if status != "Receiving "+name {status="Receiving "+name}
             let count=pcm.count, token=epoch
-            player.scheduleBuffer(buffer,completionCallbackType:.dataPlayedBack) { [weak self] _ in
+            player.scheduleBuffer(buffer,completionCallbackType:.dataRendered) { [weak self] _ in
                 DispatchQueue.main.async {
                     guard let self=self,self.epoch==token else { return }
-                    self.pendingFrames=max(0,self.pendingFrames-count)
+                    self.pendingFrames=max(0,self.pendingFrames-count);self.queuedMilliseconds=self.pendingFrames/48
                     if self.pendingFrames==0 && self.player.isPlaying && !self.txOn { self.underruns+=1;self.resetPlaybackQueue() }
                 }
             }
             if !player.isPlaying {
-                if pendingFrames>=2880 { prebufferTimer?.cancel();prebufferTimer=nil;player.play() }
+                if pendingFrames>=5760 { prebufferTimer?.cancel();prebufferTimer=nil;player.play() }
                 else if prebufferTimer==nil {
                     let task=DispatchWorkItem{[weak self] in
                         guard let self=self,self.epoch==token else{return};self.prebufferTimer=nil
                         if self.enabled && self.engine.isRunning && self.pendingFrames>0 && !self.txOn {self.player.play()}
-                    };prebufferTimer=task;DispatchQueue.main.asyncAfter(deadline:.now()+0.06,execute:task)
+                    };prebufferTimer=task;DispatchQueue.main.asyncAfter(deadline:.now()+0.12,execute:task)
                 }
             }
         } catch {
-            dropped+=1
+            dropped+=1;decodeErrors+=1
             if decoded==0 { status="Waiting for valid "+name+" packets" }
         }
     }
