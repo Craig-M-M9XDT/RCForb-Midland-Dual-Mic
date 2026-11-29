@@ -1,6 +1,8 @@
 package com.rcforb.android
 
 import android.os.Bundle
+import android.os.Build
+import androidx.activity.result.contract.ActivityResultContracts
 import android.Manifest
 import android.content.pm.PackageManager
 import android.view.KeyEvent
@@ -28,6 +30,11 @@ class MainActivity : FragmentActivity() {
     private var vm: ConnectionManagerViewModel? = null
     private lateinit var hardwarePtt: HardwarePttController
     private var resumed = false
+    private lateinit var midland: MidlandPttController
+    private val bluetoothPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (::midland.isInitialized && granted) midland.connect()
+        else if (::midland.isInitialized) midland.permissionDenied()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -40,12 +47,25 @@ class MainActivity : FragmentActivity() {
                 else model.sendPTT(true)
             },
             stop = { vm?.sendPTT(false) })
+        midland = MidlandPttController(this,
+            start = {
+                val model = vm
+                if (model == null || model.connectionState.value != ConnectionState.CONNECTED ||
+                    model.pttRequested.value || ContextCompat.checkSelfPermission(this,
+                        Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) false
+                else model.sendPTT(true)
+            }, stop = { vm?.sendPTT(false) })
         enableEdgeToEdge()
         setContent {
             RCForbTheme {
                 val viewModel: ConnectionManagerViewModel = viewModel()
                 vm = viewModel
-                RCForbApp(viewModel, hardwarePtt)
+                RCForbApp(viewModel, hardwarePtt, midland) {
+                    if (Build.VERSION.SDK_INT >= 31 && ContextCompat.checkSelfPermission(this,
+                            Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                        bluetoothPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                    } else midland.connect()
+                }
             }
         }
     }
@@ -59,21 +79,26 @@ class MainActivity : FragmentActivity() {
         super.onResume()
         resumed = true
         if (::hardwarePtt.isInitialized) hardwarePtt.setForeground(hasWindowFocus())
+        if (::midland.isInitialized) midland.setForeground(hasWindowFocus())
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (::hardwarePtt.isInitialized) hardwarePtt.setForeground(hasFocus && resumed)
+        if (::midland.isInitialized) midland.setForeground(hasFocus && resumed)
     }
 
     override fun onPause() {
         resumed = false
         hardwarePtt.setForeground(false)
+        midland.setForeground(false)
+        midland.disconnect()
         super.onPause()
     }
 
     override fun onDestroy() {
         hardwarePtt.close()
+        midland.disconnect()
         super.onDestroy()
         if (isFinishing) {
             vm?.disconnect()
@@ -82,11 +107,15 @@ class MainActivity : FragmentActivity() {
 }
 
 @Composable
-fun RCForbApp(vm: ConnectionManagerViewModel, hardwarePtt: HardwarePttController) {
+fun RCForbApp(vm: ConnectionManagerViewModel, hardwarePtt: HardwarePttController,
+             midland: MidlandPttController, connectMidland: () -> Unit) {
     val connectionState by vm.connectionState.collectAsState()
     val errorMessage by vm.errorMessage.collectAsState()
     LaunchedEffect(connectionState) {
-        if (connectionState != ConnectionState.CONNECTED) hardwarePtt.release()
+        if (connectionState != ConnectionState.CONNECTED) {
+            hardwarePtt.release()
+            midland.disarm()
+        }
     }
 
     Column(
@@ -125,8 +154,22 @@ fun RCForbApp(vm: ConnectionManagerViewModel, hardwarePtt: HardwarePttController
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Text(hardwarePtt.status, modifier = Modifier.weight(1f),
                     color = AppColors.Cream, fontSize = AppColors.sp13)
-                TextButton(onClick = { hardwarePtt.learn() }) { Text("Map PTT") }
+                TextButton(enabled = !midland.connected, onClick = { hardwarePtt.learn() }) { Text("Map PTT") }
                 TextButton(onClick = { hardwarePtt.clear() }) { Text("Clear") }
+            }
+        }
+        if (connectionState == ConnectionState.AUTHENTICATED || connectionState == ConnectionState.CONNECTED) {
+            Text(midland.status, modifier = Modifier.fillMaxWidth().padding(horizontal = AppColors.dp8),
+                color = AppColors.Cream, fontSize = AppColors.sp13)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                TextButton(onClick = { if (midland.connected) midland.disconnect() else { hardwarePtt.clear(); connectMidland() } }) {
+                    Text(if (midland.connected) "Disconnect mic" else "Connect Midland")
+                }
+                TextButton(onClick = { midland.toggleReverse() }) { Text(if (midland.reversed) "Reversed" else "Normal") }
+                TextButton(enabled = midland.verified && connectionState == ConnectionState.CONNECTED,
+                    onClick = { if (midland.armed) midland.disarm() else midland.arm() }) {
+                    Text(if (midland.armed) "Disarm" else "Enable PTT")
+                }
             }
         }
         when (connectionState) {

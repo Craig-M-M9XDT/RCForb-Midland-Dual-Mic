@@ -19,3 +19,13 @@ This phase retains the original Android AudioRecord MIC input and media playback
 
 ## Verification
 Source changes only. No APK or hardware compatibility claim until Android build and on-device test succeed.
+
+## CBTalk 2.3.3 static-analysis findings — experimental native RFCOMM path
+
+APK SHA-256: 039e5207ff1756dce71d3939682fe2d1572bde9f15bcacf3819a06caa777ff8a.
+
+DEX evidence (classes2.dex): `GaiaLayer.h` classifies DUALMIKE and CBTalk names into hardware type 1; `o1/a.h` registers event 0x0B with command 0x4001; `j2/a0.k` constructs RFCOMM header FF 01 flags length vendor 00 0A command big-endian; `q1/d.a` opens standard SPP UUID; `GaiaLayer.v` extracts [event, 0B, 40] by byte positions (wire payload 0B 40 event); `g2/m.onReceive` routes 0x72/0x73 to start/stop in default configuration, 0x70/0x71 in reverse configuration. BLE GAIA service also exists with 1101 command, 1102 response, 1103 data UUIDs in the d102 namespace, but is not implemented here.
+
+Connect Midland uses the uniquely paired matching device and requests Android Bluetooth permission. Close CBTalk first. Diagnostic mode never keys: hold and release the digital PTT, select Normal/Reversed if needed, and confirm the expected pair appears. Explicitly Enable PTT only when connected to an authorized station using a dummy load. Disable or disconnect if audio is not correct. Connection loss, focus loss, pause and 60-second timeout release locally owned TX. Remote station timeout still required for network failure. No automatic pairing, automatic arming, BLE fallback or firmware changes.
+
+This is independent code based on observed protocol behavior, not a copy of CBTalk source. No physical capture or Android build yet. Audio still follows the original route; verify actual microphone and speaker before real use. The native path is restricted to flag-free frames pending hardware validation. A standalone parser smoke test is in android/protocol-tests.
