@@ -23,6 +23,15 @@ struct ContentView: View {
                         Button("Scan for microphone") { mic.scan() }
                         Button("Disconnect", role: .destructive) { mic.disconnect() }
                     }
+                    Section("GAIA characteristic report") {
+                        Text("Copy this report if PTT registration fails.").font(.caption)
+                        ForEach(Array(mic.characteristicReport.enumerated()),id: \.offset) { _,line in
+                            Text(line).font(.caption.monospaced()).textSelection(.enabled)
+                        }
+                        Button("Copy Bluetooth report") {
+                            UIPasteboard.general.string=mic.status+"\n"+mic.characteristicReport.joined(separator:"\n")+"\nLast packet: "+mic.lastPacket
+                        }.disabled(mic.characteristicReport.isEmpty)
+                    }
                     Section("Select your Midland device") {
                         ForEach(mic.devices) { device in
                             Button(device.name) { mic.connect(device.id) }
