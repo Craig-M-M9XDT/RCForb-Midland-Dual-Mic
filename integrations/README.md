@@ -1,3 +1,15 @@
+# Dedicated M9XDT Midland integration branches
+
+The separately extracted integration is now maintained and offered under GPL-3.0-only in the following branches, with copyright and provenance notices crediting Craig M (M9XDT):
+
+- [Master GPLv3 integration](https://github.com/Craig-M-M9XDT/RCForb-Midland-Dual-Mic/tree/midland/gpl3)
+- [Standalone Android Kotlin library](https://github.com/Craig-M-M9XDT/RCForb-Midland-Dual-Mic/tree/midland/android)
+- [Standalone iOS Swift package](https://github.com/Craig-M-M9XDT/RCForb-Midland-Dual-Mic/tree/midland/ios)
+
+For closed-source integration, contact the project owner for separate permission covering rights actually held. This notice points to the new standalone distributions; it does not retroactively revoke any earlier permissions, alter upstream RCForb licensing, or relicense the entire application branch.
+
+---
+
 # Midland PTT developer integration (M9XDT)
 
 Independent experimental implementation based on static analysis of CBTalk Android 2.3.3 and iOS 2.1.8. No original app binary or proprietary source is distributed. Physical tests are pending. No additional redistribution licence is asserted here; confirm applicable permissions with the author before incorporating into a commercial app.
