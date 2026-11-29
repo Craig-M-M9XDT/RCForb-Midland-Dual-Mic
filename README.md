@@ -14,6 +14,8 @@ The native SwiftUI iOS client includes login/lobby, V7/V10 transport, Opus/Speex
 
 ## Development
 
+For Codex and other contributors, start with [AGENTS.md](AGENTS.md) and [DEVELOPMENT-HANDOVER.md](DEVELOPMENT-HANDOVER.md).
+
 `main` is the intended independent development baseline. Historical branches and commit attribution are preserved. Build workflows use this repository, not an upstream checkout.
 
 Android: `cd android && bash gradlew :app:testDebugUnitTest :app:assembleDebug`.
