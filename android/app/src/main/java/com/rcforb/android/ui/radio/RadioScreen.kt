@@ -66,7 +66,7 @@ fun RadioScreen(vm: ConnectionManagerViewModel) {
     val connectedStation by vm.connectedStation.collectAsState()
     var vfoStep by remember { mutableIntStateOf(100) }
     var showChat by remember { mutableStateOf(false) }
-    var isPTT by remember { mutableStateOf(false) }
+    val isPTT by vm.pttRequested.collectAsState()
     var volume by remember { mutableFloatStateOf(0.5f) }
     val context = androidx.compose.ui.platform.LocalContext.current
     var isFavorite by remember(connectedStation) {
@@ -340,7 +340,6 @@ fun RadioScreen(vm: ConnectionManagerViewModel) {
                                 micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                 return@PTTButton
                             }
-                            isPTT = on
                             vm.sendPTT(on)
                         }
                     }
@@ -589,6 +588,7 @@ private fun CompactMessagesPanel(rs: RadioStateData) {
 
 @Composable
 private fun PTTButton(isPTT: Boolean, modifier: Modifier = Modifier, onPTT: (Boolean) -> Unit) {
+    val currentOnPTT by rememberUpdatedState(onPTT)
     val shape = RoundedCornerShape(10.dp)
     val bgColor = if (isPTT) Color(0xFFCC3322) else Color(0xFF7A2222)
 
@@ -601,9 +601,12 @@ private fun PTTButton(isPTT: Boolean, modifier: Modifier = Modifier, onPTT: (Boo
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
-                    onPTT(true)
-                    waitForUpOrCancellation()
-                    onPTT(false)
+                    try {
+                        currentOnPTT(true)
+                        waitForUpOrCancellation()
+                    } finally {
+                        currentOnPTT(false)
+                    }
                 }
             },
         contentAlignment = Alignment.Center

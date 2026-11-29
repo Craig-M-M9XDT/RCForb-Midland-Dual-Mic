@@ -1,6 +1,11 @@
 package com.rcforb.android
 
 import android.os.Bundle
+import android.Manifest
+import android.content.pm.PackageManager
+import android.view.KeyEvent
+import androidx.core.content.ContextCompat
+import androidx.compose.material3.TextButton
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.fragment.app.FragmentActivity
@@ -21,20 +26,51 @@ import com.rcforb.android.ui.radio.RadioScreen
 
 class MainActivity : FragmentActivity() {
     private var vm: ConnectionManagerViewModel? = null
+    private lateinit var hardwarePtt: HardwarePttController
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        hardwarePtt = HardwarePttController(this,
+            start = {
+                val model = vm
+                if (model == null || model.connectionState.value != ConnectionState.CONNECTED ||
+                    model.pttRequested.value || ContextCompat.checkSelfPermission(this,
+                        Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) false
+                else model.sendPTT(true)
+            },
+            stop = { vm?.sendPTT(false) })
         enableEdgeToEdge()
         setContent {
             RCForbTheme {
                 val viewModel: ConnectionManagerViewModel = viewModel()
                 vm = viewModel
-                RCForbApp(viewModel)
+                RCForbApp(viewModel, hardwarePtt)
             }
         }
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (::hardwarePtt.isInitialized && hardwarePtt.handle(event, "key")) return true
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::hardwarePtt.isInitialized) hardwarePtt.setForeground(hasWindowFocus())
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (::hardwarePtt.isInitialized) hardwarePtt.setForeground(hasFocus)
+    }
+
+    override fun onPause() {
+        hardwarePtt.setForeground(false)
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        hardwarePtt.close()
         super.onDestroy()
         if (isFinishing) {
             vm?.disconnect()
@@ -43,9 +79,12 @@ class MainActivity : FragmentActivity() {
 }
 
 @Composable
-fun RCForbApp(vm: ConnectionManagerViewModel) {
+fun RCForbApp(vm: ConnectionManagerViewModel, hardwarePtt: HardwarePttController) {
     val connectionState by vm.connectionState.collectAsState()
     val errorMessage by vm.errorMessage.collectAsState()
+    LaunchedEffect(connectionState) {
+        if (connectionState != ConnectionState.CONNECTED) hardwarePtt.release()
+    }
 
     Column(
         modifier = Modifier
@@ -77,6 +116,16 @@ fun RCForbApp(vm: ConnectionManagerViewModel) {
             }
         }
 
+        if (connectionState == ConnectionState.AUTHENTICATED || connectionState == ConnectionState.CONNECTED) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = AppColors.dp8),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text(hardwarePtt.status, modifier = Modifier.weight(1f),
+                    color = AppColors.Cream, fontSize = AppColors.sp13)
+                TextButton(onClick = { hardwarePtt.learn() }) { Text("Map PTT") }
+                TextButton(onClick = { hardwarePtt.clear() }) { Text("Clear") }
+            }
+        }
         when (connectionState) {
             ConnectionState.DISCONNECTED, ConnectionState.FAILED -> LoginScreen(vm)
             ConnectionState.AUTHENTICATING -> LoadingView("Authenticating...")

@@ -11,6 +11,7 @@ import com.rcforb.android.networking.UDPClient
 import com.rcforb.android.protocol.CommandParser
 import com.rcforb.android.protocol.md5
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -72,6 +73,9 @@ class ConnectionManagerViewModel : ViewModel() {
     val audioBridge = AudioBridge()
 
     private var commandCount = 0
+    private val _pttRequested = MutableStateFlow(false)
+    val pttRequested: StateFlow<Boolean> = _pttRequested
+    private var pttSendJob: Job? = null
 
     // MARK: - Authentication
 
@@ -167,7 +171,7 @@ class ConnectionManagerViewModel : ViewModel() {
         }
         udp.onDisconnected = {
             viewModelScope.launch(Dispatchers.Main) {
-                if (udpClient === udp) _connectionState.value = ConnectionState.DISCONNECTED
+                if (udpClient === udp) { _pttRequested.value = false; audioBridge.stopTX(); _connectionState.value = ConnectionState.DISCONNECTED }
             }
         }
 
@@ -196,7 +200,7 @@ class ConnectionManagerViewModel : ViewModel() {
         }
         tcp.onDisconnected = {
             viewModelScope.launch(Dispatchers.Main) {
-                if (tcpClient === tcp) _connectionState.value = ConnectionState.DISCONNECTED
+                if (tcpClient === tcp) { _pttRequested.value = false; audioBridge.stopTX(); _connectionState.value = ConnectionState.DISCONNECTED }
             }
         }
 
@@ -217,10 +221,14 @@ class ConnectionManagerViewModel : ViewModel() {
     // MARK: - Disconnect
 
     fun disconnect() {
+        if (_pttRequested.value) sendPTT(false)
+        val pendingPtt = pttSendJob
+        _pttRequested.value = false
         audioBridge.stop()
         val udp = udpClient; val tcp = tcpClient
         udpClient = null; tcpClient = null
         viewModelScope.launch(Dispatchers.IO) {
+            pendingPtt?.join()
             udp?.disconnect(); tcp?.disconnect()
         }
         radioState.reset(); serverInfo.reset()
@@ -258,21 +266,30 @@ class ConnectionManagerViewModel : ViewModel() {
         return null
     }
 
-    fun sendPTT(on: Boolean) {
+    // Shared by touchscreen and explicitly learned hardware buttons. Keep wire edges ordered.
+    fun sendPTT(on: Boolean): Boolean {
+        if (on && (_connectionState.value != ConnectionState.CONNECTED ||
+                (tcpClient == null && udpClient == null))) return false
         val txButton = getTXButton()
-        Log.i("PTT", "sendPTT($on) txButton=$txButton tcp=${tcpClient != null} udp=${udpClient != null}")
-        if (txButton != null) {
-            sendCommand(CommandParser.setButton(txButton, if (on) "1" else "0"))
+        val tcp = tcpClient
+        val udp = udpClient
+        // V7 requires the command socket's TX button for both edges.
+        if (on && tcp != null && txButton == null) return false
+        if (_pttRequested.value == on) return false
+        _pttRequested.value = on
+        val previous = pttSendJob
+        pttSendJob = viewModelScope.launch(Dispatchers.IO) {
+            previous?.join()
+            txButton?.let {
+                val command = CommandParser.setButton(it, if (on) "1" else "0")
+                tcp?.sendCommandString(command)
+                udp?.sendCommandString(command)
+            }
+            tcp?.sendPTT(on)
+            udp?.sendPTT(on)
         }
-        viewModelScope.launch(Dispatchers.IO) {
-            tcpClient?.sendPTT(on)
-            udpClient?.sendPTT(on)
-        }
-        if (on) {
-            audioBridge.startTX()
-        } else {
-            audioBridge.stopTX()
-        }
+        if (on) audioBridge.startTX() else audioBridge.stopTX()
+        return true
     }
 
     fun clearError() {
@@ -343,6 +360,7 @@ class ConnectionManagerViewModel : ViewModel() {
     private fun handleControlByte(byte: Byte) {
         when (byte) {
             com.rcforb.android.protocol.ControlByte.PTT -> {
+                if (!_pttRequested.value || _connectionState.value != ConnectionState.CONNECTED) return
                 Log.i("Connection", "Server granted PTT — starting TX audio")
                 val data = radioState.toData().copy(txEnabled = true)
                 _radioStateData.value = data
