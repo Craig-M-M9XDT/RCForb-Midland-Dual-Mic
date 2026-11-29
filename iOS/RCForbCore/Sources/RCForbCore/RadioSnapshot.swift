@@ -16,6 +16,8 @@ public struct RadioSnapshot: Equatable {
     public var choices: [String: [String]] = [:]
     public var statuses: [String: Bool] = [:]
     public var messages: [String: String] = [:]
+    public struct SliderRange: Equatable { public let minimum:Double; public let maximum:Double; public let step:Double }
+    public var ranges:[String:SliderRange] = [:]
     public var sliders: [String: Double] = [:]
     public var meters: [String: Double] = [:]
     public var txPermission = false
@@ -41,9 +43,9 @@ public struct RadioSnapshot: Equatable {
     }
     public mutating func apply(_ raw: String) {
         if raw.hasPrefix("chat::") { ready = true; return }
-        if raw.hasPrefix("post::radio-open") { access = .open; return }
-        if raw.hasPrefix("post::radio-in-use") { access = .inUse; return }
-        if raw.hasPrefix("post::radio-closed") { access = .closed; return }
+        if raw.hasPrefix("radio::radio-open") || raw.hasPrefix("post::radio-open") { access = .open; return }
+        if raw.hasPrefix("radio::radio-in-use") || raw.hasPrefix("post::radio-in-use") { access = .inUse; return }
+        if raw.hasPrefix("radio::radio-closed") || raw.hasPrefix("post::radio-closed") { access = .closed; return }
         let fields = raw.components(separatedBy: "::")
         guard fields.count >= 2, fields[0] == "radio" || fields[0] == "post" else { return }
         let kind = fields[1].lowercased()
@@ -63,6 +65,9 @@ public struct RadioSnapshot: Equatable {
         case "list": if !key.isEmpty { choices[key] = Self.names(value) }
         case "sliders": for k in Self.names(key) where sliders[k] == nil { sliders[k] = 0 }
         case "slider": if let n = Double(value), n.isFinite, !key.isEmpty { sliders[key] = n }
+        case "range":
+            let parts=value.split(separator:",")
+            if parts.count>=3,let lo=Double(parts[0]),let hi=Double(parts[1]),let step=Double(parts[2]),lo.isFinite,hi.isFinite,step.isFinite,hi>lo,step>0,hi-lo<1e9 { ranges[key]=SliderRange(minimum:lo,maximum:hi,step:step) }
         case "meters": for k in Self.names(key) where meters[k] == nil { meters[k] = 0 }
         case "meter": if let n = Double(value), n.isFinite, !key.isEmpty { meters[key] = n }
         case "statuses": for k in Self.names(key) where statuses[k] == nil { statuses[k] = false }
@@ -93,5 +98,17 @@ public struct RadioSnapshot: Equatable {
               !value.isEmpty, value.utf8.count <= 128,
               !value.contains("::"), !value.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { return nil }
         return "radio::dropdown::" + name + "::" + value
+    }
+
+    public func buttonCommand(_ name:String)->String? {
+        let allowed=["NB","NR","ANF","MNF","AGC","Lock","PB Clr","RIT"]
+        guard canTune,allowed.contains(name),let value=buttons[name] else{return nil}
+        return "radio::button::"+name+"::"+(value==0 ? "1":"0")
+    }
+    public func sliderCommand(_ name:String,value:Double)->String? {
+        let allowed=["AF","RF","AF Gain","RF Gain","SQL","Squelch","NB","NR","AGC","Volume"]
+        guard canTune,allowed.contains(name),sliders[name] != nil,let r=ranges[name],value.isFinite,value>=r.minimum,value<=r.maximum else{return nil}
+        let quantized=min(r.maximum,max(r.minimum,r.minimum+((value-r.minimum)/r.step).rounded()*r.step))
+        return "radio::slider::"+name+"::"+String(quantized)
     }
 }

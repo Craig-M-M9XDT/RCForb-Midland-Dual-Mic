@@ -20,6 +20,20 @@ public final class RadioSession: ObservableObject {
         guard active, loginSent, txOwner == nil, let cmd = radioState.dropdownCommand(name, value: value) else { return }
         sendCommand(cmd)
     }
+    @Published public private(set) var chatLines:[String] = []
+    public func sendChat(_ text:String) {
+        let value=text.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard active,loginSent,!value.isEmpty,value.utf8.count<=512,!value.unicodeScalars.contains(where:{CharacterSet.controlCharacters.contains($0)}),!value.contains("::") else{return}
+        sendCommand("post::chat::"+value)
+    }
+    public func toggleButton(_ name:String) {
+        guard active,loginSent,txOwner==nil,let cmd=radioState.buttonCommand(name) else{return}
+        sendCommand(cmd)
+    }
+    public func adjust(_ name:String,value:Double) {
+        guard active,loginSent,txOwner==nil,let cmd=radioState.sliderCommand(name,value:value) else{return}
+        sendCommand(cmd)
+    }
     @Published public private(set) var serverStateReceived = false
     @Published public private(set) var transport = ""
     @Published public private(set) var txArmed = false
@@ -117,7 +131,7 @@ public final class RadioSession: ObservableObject {
         self.target = station; self.user = user; hash = passwordMD5
         stationName = station.name
         active = true
-        receivedCommands = 0; audioPackets = 0; frequency = ""; serverStateReceived = false
+        chatLines=[]; receivedCommands = 0; audioPackets = 0; frequency = ""; serverStateReceived = false
         start("V10 UDP")
     }
     private func start(_ kind: String) {
@@ -256,6 +270,7 @@ public final class RadioSession: ObservableObject {
         switch packet {
         case .command(let raw):
             receivedCommands += 1
+            if raw.hasPrefix("chat::") { let line=String(raw.dropFirst(6)); chatLines.append(String((line.removingPercentEncoding ?? line).prefix(1024))); if chatLines.count>100 { chatLines.removeFirst(chatLines.count-100) } }
             let text = raw.replacingOccurrences(of: "post::", with: "radio::")
             if text.hasPrefix("radio::frequency::") {
                 frequency = String(text.dropFirst("radio::frequency::".count).prefix(32))
