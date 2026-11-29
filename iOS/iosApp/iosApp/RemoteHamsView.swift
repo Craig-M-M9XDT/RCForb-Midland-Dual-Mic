@@ -169,6 +169,7 @@ struct RemoteHamsView: View {
             }
         }
         .onChange(of: phase) { next in if next != .active { model.radio.disconnect() } }
+        .onDisappear { model.radio.disconnect() }
     }
 }
 

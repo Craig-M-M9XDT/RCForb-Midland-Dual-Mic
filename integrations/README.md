@@ -15,3 +15,7 @@ These three source files are independently usable with Android and Compose runti
 
 ## Protocol
 Vendor 000A, register 4001, user action 0B, notification 4003. Normal events 4072 / 4073, reversed 4070 / 4071. GATT registration: 00 0A 40 01 0B. RFCOMM registration: FF 01 00 01 00 0A 40 01 0B. See tests for reconstructed vectors. Not live captures. 
+
+### Swift hands-free audio diagnostic
+
+MidlandAudio.swift adds optional iOS HFP discovery, explicit input selection, route checks and a local recording/playback test. Hosts must exclusively coordinate AVAudioSession ownership (stop their own audio first). This diagnostic deliberately does not send network audio or key PTT. CoreBluetooth peripheral identifiers and AVAudioSession port UIDs are not interchangeable. For integration into a live client, use a single shared audio session and validate input/output routes continuously during TX. Physical testing and licensing review remain necessary.
