@@ -1,4 +1,4 @@
-name: iOS Midland diagnostic
+name: iOS Midland preview
 on:
   push:
     branches: [main, feature/android-hardware-ptt]
@@ -8,7 +8,7 @@ on:
       - '.github/workflows/ios-midland.yml'
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   ios:
     runs-on: macos-15
@@ -29,3 +29,33 @@ jobs:
           name: RCForb-iOS-simulator
           path: RCForb-iOS-simulator.zip
           if-no-files-found: error
+      - name: Build unsigned ARM64 iPhone app
+        run: |
+          xcodebuild -project iOS/iosApp/iosApp.xcodeproj -scheme iosApp -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/RCForbDevice" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Verify device binary and package unsigned IPA
+        run: |
+          APP="$RUNNER_TEMP/RCForbDevice/Build/Products/Release-iphoneos/RCForb.app"
+          test -f "$APP/RCForb"
+          lipo -verify_arch arm64 "$APP/RCForb"
+          xcrun vtool -show-build "$APP/RCForb" | tee device-platform.txt
+          grep -Eq 'platform[[:space:]]+IOS$' device-platform.txt
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist"
+          mkdir -p Payload
+          ditto "$APP" Payload/RCForb.app
+          ditto -c -k --keepParent Payload RCForb-iOS-unsigned.ipa
+          unzip -t RCForb-iOS-unsigned.ipa
+          shasum -a 256 RCForb-iOS-unsigned.ipa > RCForb-iOS-unsigned.ipa.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RCForb-iOS-device-unsigned
+          path: |
+            RCForb-iOS-unsigned.ipa
+            RCForb-iOS-unsigned.ipa.sha256
+            device-platform.txt
+          if-no-files-found: error
+      - name: Publish iPhone sideloading preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="ios-preview-${GITHUB_SHA:0:12}"
+          gh release create "$tag" RCForb-iOS-unsigned.ipa RCForb-iOS-unsigned.ipa.sha256 --target "$GITHUB_SHA" --prerelease --title "RCForb iOS device preview ${GITHUB_SHA:0:12}" --notes "Unsigned ARM64 iPhone/iPad build, iOS 16+. Must be signed and provisioned before installation using a sideloading tool or Xcode. Automated tests and device compilation only; no physical radio or microphone validation. Test with an authorized dummy-load station."
