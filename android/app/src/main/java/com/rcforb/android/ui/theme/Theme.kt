@@ -4,12 +4,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 
-private val DarkColorScheme = darkColorScheme(
+private fun radioScheme(): ColorScheme {
+    return (if (AppColors.skin.light) lightColorScheme() else darkColorScheme()).copy(
     primary = AppColors.CreamDark,
     secondary = AppColors.Secondary,
     background = AppColors.Background,
@@ -23,12 +26,13 @@ private val DarkColorScheme = darkColorScheme(
     outline = AppColors.Border,
     outlineVariant = AppColors.MetalDarkBorder,
     error = AppColors.ErrorDismiss,
-)
+    )
+}
 
 @Composable
 fun RCForbTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = DarkColorScheme,
+        colorScheme = radioScheme(),
         content = content
     )
 }

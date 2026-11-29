@@ -6,6 +6,7 @@ import kotlinx.coroutines.*
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.Socket
+import java.net.InetSocketAddress
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -14,9 +15,9 @@ class TCPClientV7(private val voipPort: Int) {
     private var audioSocket: Socket? = null
     private var cmdOut: OutputStream? = null
     private var audioOut: OutputStream? = null
-    private var isConnectedFlag = false
-    private var isDataFlowingFlag = false
-    private var lastServerData = System.currentTimeMillis()
+    @Volatile private var isConnectedFlag = false
+    @Volatile private var isDataFlowingFlag = false
+    @Volatile private var lastServerData = android.os.SystemClock.elapsedRealtime()
     private var cmdBuffer = StringBuilder()
     private var audioBuffer = ByteArray(0)
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -35,13 +36,17 @@ class TCPClientV7(private val voipPort: Int) {
     suspend fun connect(host: String, port: Int): Boolean = withContext(Dispatchers.IO) {
         try {
             Log.i("TCPv7", "Connecting cmd=$host:$port audio=$host:$voipPort")
-            val cmd = Socket(host, port)
+            val cmd = Socket()
+            cmdSocket = cmd
+            cmd.connect(InetSocketAddress(host,port),4000)
             cmd.soTimeout = 500
             cmd.tcpNoDelay = true
             cmdSocket = cmd
             cmdOut = cmd.getOutputStream()
 
-            val audio = Socket(host, voipPort)
+            val audio = Socket()
+            audioSocket = audio
+            audio.connect(InetSocketAddress(host,voipPort),4000)
             audio.soTimeout = 500
             audio.tcpNoDelay = true
             audioSocket = audio
@@ -49,7 +54,7 @@ class TCPClientV7(private val voipPort: Int) {
             Log.i("TCPv7", "Both sockets connected. Audio local=${audio.localPort}")
 
             isConnectedFlag = true
-            lastServerData = System.currentTimeMillis()
+            lastServerData = android.os.SystemClock.elapsedRealtime()
 
             startHeartbeat()
             startCmdReceive()
@@ -57,6 +62,7 @@ class TCPClientV7(private val voipPort: Int) {
             true
         } catch (e: Exception) {
             Log.e("TCPv7", "Connect failed", e)
+            stopAll()
             false
         }
     }
@@ -189,7 +195,7 @@ class TCPClientV7(private val voipPort: Int) {
     }
 
     private fun processCmdData(data: String) {
-        lastServerData = System.currentTimeMillis()
+        lastServerData = android.os.SystemClock.elapsedRealtime()
         if (!isDataFlowingFlag) {
             isDataFlowingFlag = true
             dataFlowContinuation?.resumeWith(Result.success(true))
@@ -316,7 +322,7 @@ class TCPClientV7(private val voipPort: Int) {
         val toJob = scope.launch {
             while (isActive && isConnectedFlag) {
                 delay(1000)
-                if (System.currentTimeMillis() - lastServerData > HEARTBEAT_TIMEOUT_MS) {
+                if (android.os.SystemClock.elapsedRealtime() - lastServerData > HEARTBEAT_TIMEOUT_MS) {
                     Log.w("TCPv7", "Heartbeat timeout")
                     handleDisconnect()
                     break

@@ -13,6 +13,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedTextField
@@ -49,6 +50,10 @@ fun LobbyScreen(vm: ConnectionManagerViewModel) {
     var loading by remember { mutableStateOf(false) }
     var selectedId by remember { mutableStateOf<String?>(null) }
     var showFavorites by remember { mutableStateOf(false) }
+    var privateDialog by remember { mutableStateOf(false) }
+    var privateHost by remember { mutableStateOf("") }
+    var privatePort by remember { mutableStateOf("4525") }
+    var privateAudio by remember { mutableStateOf("4524") }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var favorites by remember { mutableStateOf(FavoritesStore.load(context)) }
@@ -70,11 +75,30 @@ fun LobbyScreen(vm: ConnectionManagerViewModel) {
         loading = false
     }
 
+    if (privateDialog) {
+        val host=privateHost.trim()
+        val port=privatePort.toIntOrNull()
+        val audio=privateAudio.toIntOrNull()
+        val valid=host.isNotEmpty() && host.length<=253 && host.all { it.isLetterOrDigit() || it in ".-:" } &&
+            port!=null && port in 1..65535 && audio!=null && audio in 1..65535
+        AlertDialog(onDismissRequest={privateDialog=false},title={Text("Private / Tailscale station")},text={Column {
+            Text("Connect your VPN first. Enter a trusted station's tailnet IP, MagicDNS name or LAN host. Login is unencrypted outside a VPN.")
+            OutlinedTextField(privateHost,{privateHost=it},label={Text("Host")},singleLine=true)
+            OutlinedTextField(privatePort,{privatePort=it},label={Text("Command port")},singleLine=true)
+            OutlinedTextField(privateAudio,{privateAudio=it},label={Text("Audio port")},singleLine=true)
+        }},confirmButton={TextButton(enabled=valid,onClick={
+            if(port!=null && audio!=null) {
+                privateDialog=false
+                vm.connectToStation(RemoteStation("private:$host:$port",host,"Private endpoint",host,port,audio,true,false,false,"","","","",0.0,0.0,0,0,false))
+            }
+        }){Text("Connect to trusted host")}},dismissButton={TextButton(onClick={privateDialog=false}){Text("Cancel")}})
+    }
     if (LocalConfiguration.current.screenWidthDp < 720) {
         Column(Modifier.fillMaxSize().background(AppColors.Background).padding(8.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Text("Stations",color=AppColors.Cream,modifier=Modifier.weight(1f))
                 TextButton(onClick={scope.launch{loading=true;vm.refreshLobby();loading=false}}) {Text("Refresh")}
+                TextButton(onClick={privateDialog=true}) {Text("VPN")}
                 TextButton(onClick={vm.logout()}) {Text("Logout")}
             }
             OutlinedTextField(search,{search=it},modifier=Modifier.fillMaxWidth(),label={Text("Search")},singleLine=true)
@@ -162,6 +186,7 @@ fun LobbyScreen(vm: ConnectionManagerViewModel) {
                 if (showFavorites) favorites = FavoritesStore.load(context)
             }
 
+            MetalButton(title = "Private / VPN", isOn = false) { privateDialog=true }
             MetalButton(title = "Logout", isOn = false) { vm.logout() }
         }
 

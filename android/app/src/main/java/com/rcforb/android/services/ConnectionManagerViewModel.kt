@@ -160,7 +160,7 @@ class ConnectionManagerViewModel : ViewModel() {
             _connectionState.value = ConnectionState.CONNECTED
 
             launch {
-                AuthService.trackOnline(username, passwordMD5, station.serverId)
+                if (!station.serverId.startsWith("private:")) AuthService.trackOnline(username, passwordMD5, station.serverId)
             }
 
         }

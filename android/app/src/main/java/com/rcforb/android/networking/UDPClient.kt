@@ -12,9 +12,9 @@ class UDPClient {
     private var socket: DatagramSocket? = null
     private var address: InetAddress? = null
     private var port: Int = 0
-    private var isConnectedFlag = false
-    private var isDataFlowingFlag = false
-    private var lastServerData = System.currentTimeMillis()
+    @Volatile private var isConnectedFlag = false
+    @Volatile private var isDataFlowingFlag = false
+    @Volatile private var lastServerData = android.os.SystemClock.elapsedRealtime()
     private var receiveJob: Job? = null
     private var heartbeatJob: Job? = null
     private var pingJob: Job? = null
@@ -43,7 +43,7 @@ class UDPClient {
             this@UDPClient.port = port
             isConnectedFlag = true
             isDataFlowingFlag = false
-            lastServerData = System.currentTimeMillis()
+            lastServerData = android.os.SystemClock.elapsedRealtime()
 
             // Send USERIN x3
             repeat(3) { sendRaw(byteArrayOf(ControlByte.USERIN)) }
@@ -108,9 +108,10 @@ class UDPClient {
     private fun startReceiving() {
         receiveJob = scope.launch {
             val buf = ByteArray(65536)
+            val packet = DatagramPacket(buf,buf.size)
             while (isActive && isConnectedFlag) {
                 try {
-                    val packet = DatagramPacket(buf, buf.size)
+                    packet.length = buf.size
                     socket?.receive(packet)
                     if (packet.length > 0) {
                         val data = buf.copyOfRange(0, packet.length)
@@ -132,7 +133,7 @@ class UDPClient {
     private fun processPacket(data: ByteArray) {
         if (data.isEmpty()) return
 
-        lastServerData = System.currentTimeMillis()
+        lastServerData = android.os.SystemClock.elapsedRealtime()
         if (!isDataFlowingFlag) {
             isDataFlowingFlag = true
             dataFlowContinuation?.resumeWith(Result.success(true))
@@ -170,7 +171,7 @@ class UDPClient {
         timeoutJob = scope.launch {
             while (isActive && isConnectedFlag) {
                 delay(1000)
-                if (System.currentTimeMillis() - lastServerData > HEARTBEAT_TIMEOUT_MS) {
+                if (android.os.SystemClock.elapsedRealtime() - lastServerData > HEARTBEAT_TIMEOUT_MS) {
                     Log.w("UDPClient", "Heartbeat timeout, disconnecting")
                     handleDisconnect()
                     break

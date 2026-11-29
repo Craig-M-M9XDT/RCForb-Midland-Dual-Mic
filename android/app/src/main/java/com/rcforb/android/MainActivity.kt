@@ -4,6 +4,9 @@ import android.os.Bundle
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.media.AudioDeviceInfo
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import com.rcforb.android.ui.theme.RadioSkin
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.ui.platform.LocalContext
@@ -76,6 +79,9 @@ class MainActivity : FragmentActivity() {
             onLink = { address, name -> midlandAudio.select(address, name) },
             onUnlink = { midlandAudio.close() })
         requestedOrientation = getSharedPreferences("layout", MODE_PRIVATE).getInt("orientation", ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
+        val appearance = getSharedPreferences("appearance", MODE_PRIVATE)
+        AppColors.skin = RadioSkin.values().firstOrNull { it.name == appearance.getString("skin","COMPANION") } ?: RadioSkin.COMPANION
+        AppColors.customAccent = appearance.getLong("accent",0L).takeIf { it != 0L }
         enableEdgeToEdge()
         setContent {
             RCForbTheme {
@@ -266,5 +272,35 @@ private fun DeviceOptions(vm: ConnectionManagerViewModel, hardware: HardwarePttC
             }
         }
         TextButton(enabled=!midland.connected,onClick={hardware.learnIntegrated()}) { Text("Learn wired PTT") }
+        AppearanceMenu()
+    }
+}
+
+@Composable
+private fun AppearanceMenu() {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("appearance",android.content.Context.MODE_PRIVATE) }
+    var expanded by remember { mutableStateOf(false) }
+    var custom by remember { mutableStateOf(false) }
+    var hex by remember { mutableStateOf("") }
+    Box {
+        TextButton(onClick={expanded=true}) { Text("Skin: "+AppColors.skin.label) }
+        DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}) {
+            RadioSkin.values().forEach { skin ->
+                DropdownMenuItem(text={Text(skin.label)},onClick={
+                    AppColors.skin=skin; AppColors.customAccent=null
+                    prefs.edit().putString("skin",skin.name).remove("accent").apply(); expanded=false
+                })
+            }
+            DropdownMenuItem(text={Text("Custom accent")},onClick={expanded=false;custom=true})
+        }
+    }
+    if (custom) {
+        val parsed=hex.removePrefix("#").takeIf{it.length==6}?.toLongOrNull(16)
+        AlertDialog(onDismissRequest={custom=false},title={Text("Custom accent")},text={
+            OutlinedTextField(hex,{hex=it.take(7)},label={Text("RGB hex, e.g. 00B4D8")},singleLine=true)
+        },confirmButton={TextButton(enabled=parsed!=null,onClick={
+            parsed?.let { AppColors.customAccent=0xFF000000L or it; prefs.edit().putLong("accent",0xFF000000L or it).apply() };custom=false
+        }){Text("Apply")}},dismissButton={TextButton(onClick={custom=false}){Text("Cancel")}})
     }
 }
