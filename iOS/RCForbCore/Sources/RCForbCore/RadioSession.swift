@@ -91,6 +91,7 @@ public final class RadioSession: ObservableObject {
     public func sendTXAudio(_ bytes: Data, capturedAt: Double) {
         guard gate.owner != nil, gate.granted, txArmed, capturedAt >= grantTime,
               now-capturedAt < 0.25, !bytes.isEmpty, bytes.count <= 4096 else { return }
+        guard !gate.expired(now: now) else { disarmTX("PTT timeout — rearm required"); return }
         guard audioEligible?() == true else { disarmTX("Audio route lost"); return }
         guard pendingAudio < 4 else { disarmTX("TX audio queue stalled"); return }
         guard let socket = mode == "V10 UDP" ? command : audio else { disarmTX("TX socket lost"); return }
@@ -296,7 +297,9 @@ public final class RadioSession: ObservableObject {
             if next != radioState { radioState = next }
             if value == 3, gate.owner != nil, !gate.granted, txArmed {
                 guard audioEligible?() == true else { disarmTX("Audio unavailable"); return }
-                gate.grant(); txGranted = true; grantTime = now
+                let time = now
+                guard gate.grant(now: time) else { disarmTX("PTT timeout — rearm required"); return }
+                txGranted = true; grantTime = time
                 txStatus = "Server granted PTT"; onTXChanged?(true)
             } else if value == 6, gate.owner != nil {
                 disarmTX("Server revoked PTT")

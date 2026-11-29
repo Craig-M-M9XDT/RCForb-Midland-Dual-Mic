@@ -34,4 +34,18 @@ final class RadioWireTests: XCTestCase {
         XCTAssertEqual(try p.append(Data(frame.dropFirst(11)) + frame), [.audio(payload), .audio(payload)])
         XCTAssertThrowsError(try p.append(Data([255,255,255,255])))
     }
+
+    func testV7AudioBurstPreservesControlOrderAndPartialFrame() throws {
+        var parser = TCPAudioParser()
+        let payload = Data(repeating: 0xAA, count: 21)
+        let audio = RadioWire.tcpAudio(payload)
+        let grant = RadioWire.tcpAudio(Data([0]), type: 2)
+        let release = RadioWire.tcpAudio(Data([0]), type: 1)
+        var burst = Data(repeating: 0, count: 4)
+        for _ in 0..<2_000 { burst.append(audio) }
+        burst.append(grant)
+        burst.append(release.prefix(7))
+        XCTAssertEqual(try parser.append(burst), Array(repeating: .audio(payload), count: 2_000) + [.control(3)])
+        XCTAssertEqual(try parser.append(release.dropFirst(7) + audio), [.control(6), .audio(payload)])
+    }
 }

@@ -59,21 +59,25 @@ public struct TCPAudioParser {
         buffer.append(data)
         guard buffer.count <= 262144 else { throw RadioWireError.oversized }
         var result: [RadioPacket] = []
-        while buffer.count >= 4 {
-            let n = RadioWire.readLE(buffer, 0)
-            if n == 0 { buffer = Data(buffer.dropFirst(4)); continue }
+        var consumed = 0
+        defer { if consumed > 0 { buffer.removeFirst(consumed) } }
+        while buffer.count - consumed >= 4 {
+            let n = RadioWire.readLE(buffer, consumed)
+            if n == 0 { consumed += 4; continue }
             guard n <= 8192 else { throw RadioWireError.malformed }
-            guard buffer.count >= n + 10 else { break }
-            let frame = Array(buffer.prefix(n + 10))
-            buffer = Data(buffer.dropFirst(n + 10))
+            guard buffer.count - consumed >= n + 10 else { break }
+            let offset = consumed
+            let start = buffer.startIndex + offset
+            let end = start + n + 10
+            consumed += n + 10
             if n == 54 {
-                let length = RadioWire.readLE(Data(frame), 4)
+                let length = RadioWire.readLE(buffer, offset + 4)
                 guard length <= 54 else { throw RadioWireError.malformed }
-                result.append(.session(String(decoding: frame[8..<(8 + length)], as: UTF8.self)))
+                result.append(.session(String(decoding: buffer[(start + 8)..<(start + 8 + length)], as: UTF8.self)))
             } else if n >= 19 {
-                result.append(.audio(Data(frame[10...])))
-            } else if frame[4] == 2 { result.append(.control(3)) }
-            else if frame[4] == 0 || frame[4] == 1 { result.append(.control(6)) }
+                result.append(.audio(Data(buffer[(start + 10)..<end])))
+            } else if buffer[start + 4] == 2 { result.append(.control(3)) }
+            else if buffer[start + 4] == 0 || buffer[start + 4] == 1 { result.append(.control(6)) }
         }
         return result
     }

@@ -27,4 +27,28 @@ final class MidlandGAIATests: XCTestCase {
         XCTAssertNil(MidlandGAIA.edge(Data([0,10,64,3,11,114])))
         XCTAssertNil(MidlandGAIA.edge(frame(0xff)))
     }
+
+    func testRegistrationAcknowledgement() {
+        XCTAssertEqual(MidlandGAIA.registrationAcknowledgement(Data([0, 10, 192, 1, 7])), 7)
+        XCTAssertEqual(MidlandGAIA.registrationAcknowledgement(Data([0, 10, 192, 1, 0])), 0)
+        XCTAssertNil(MidlandGAIA.registrationAcknowledgement(Data([0, 10, 192, 1])))
+        XCTAssertNil(MidlandGAIA.registrationAcknowledgement(Data([0, 9, 192, 1, 0])))
+        XCTAssertNil(MidlandGAIA.registrationAcknowledgement(MidlandGAIA.subscribe))
+    }
+
+    func testRegistrationRejectionStaysInForceForConnection() {
+        var registration = MidlandGAIA.Registration()
+        XCTAssertFalse(registration.acceptsEvents)
+        XCTAssertTrue(registration.observe(7))
+        XCTAssertFalse(registration.observe(0))
+        XCTAssertEqual(registration.status, 7)
+        XCTAssertFalse(registration.acceptsEvents)
+
+        registration = MidlandGAIA.Registration()
+        XCTAssertTrue(registration.observe(0))
+        XCTAssertTrue(registration.acceptsEvents)
+        XCTAssertFalse(registration.observe(0))
+        XCTAssertTrue(registration.observe(7))
+        XCTAssertFalse(registration.acceptsEvents)
+    }
 }

@@ -5,6 +5,13 @@ on:
     paths:
       - 'android/**'
       - '.github/workflows/android-midland-preview.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'iOS/**'
+      - 'integrations/**'
+      - 'android/**'
+      - '.github/workflows/android-midland-preview.yml'
   workflow_dispatch:
 permissions:
   contents: write
@@ -17,6 +24,8 @@ jobs:
         working-directory: android
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -45,6 +54,7 @@ jobs:
             android/RCForb-Midland-preview.apk.sha256
           if-no-files-found: error
       - name: Publish downloadable prerelease
+        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

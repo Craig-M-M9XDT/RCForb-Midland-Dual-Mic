@@ -14,6 +14,11 @@ public struct PTTGate {
         return true
     }
     public mutating func grant() { if owner != nil { granted = true } }
+    mutating func grant(now: Double) -> Bool {
+        guard owner != nil, !granted, !expired(now: now) else { return false }
+        grant()
+        return true
+    }
     public mutating func release(_ source: Owner? = nil, now: Double) -> Bool {
         guard let current = owner, source == nil || source == current else { return false }
         owner = nil; granted = false; releasedAt = now
