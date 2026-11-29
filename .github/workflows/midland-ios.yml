@@ -1,0 +1,14 @@
+name: Standalone Midland iOS
+on:
+  push:
+    branches: [midland/ios]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test
+      - run: xcodebuild -scheme MidlandPTT -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
