@@ -1,6 +1,6 @@
 # Android hardware PTT — Midland Dual Mike investigation
 
-Experimental foreground key-event mapping. This is **not confirmed native Midland support**. Midland's lower CBTalk PTT may use a proprietary Bluetooth command rather than an Android key. The upper CB PTT is not targeted.
+Experimental foreground key-event mapping (Android 10+; older versions retain touchscreen PTT). This is **not confirmed native Midland support**. Midland's lower CBTalk PTT may use a proprietary Bluetooth command rather than an Android key. The upper CB PTT is not targeted.
 
 ## Try it
 1. Pair the Dual Mike in Android Bluetooth settings and close CBTalk.

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.hardware.input.InputManager
 import android.media.session.MediaSession
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -25,7 +26,7 @@ class HardwarePttController(
     private data class Press(val mapping: Mapping, val id: Int, val downTime: Long)
     private val prefs = context.getSharedPreferences("hardware_ptt", Context.MODE_PRIVATE)
     private val handler = Handler(Looper.getMainLooper())
-    private val inputs = context.getSystemService(InputManager::class.java)
+    private val inputs = requireNotNull(context.getSystemService(InputManager::class.java))
     private var mapping = prefs.getString("descriptor", null)?.let {
         Mapping(it, prefs.getInt("code", -1), prefs.getInt("scan", -1),
             prefs.getString("channel", "key") ?: "key")
@@ -79,6 +80,10 @@ class HardwarePttController(
 
     fun learn() {
         release()
+        if (Build.VERSION.SDK_INT < 29) {
+            status = "External key learning requires Android 10+"
+            return
+        }
         learning = true
         candidate = null
         handler.removeCallbacks(learnTimeout)
@@ -122,7 +127,7 @@ class HardwarePttController(
         val detail = "${device?.name ?: "unknown"} code=${event.keyCode} scan=${event.scanCode}"
         Log.d("HardwarePTT", "$channel $detail action=${event.action} repeat=${event.repeatCount} id=${event.deviceId}")
         // Synthetic media clicks cannot be attributed to this microphone or prove held PTT.
-        if (device == null || device.isVirtual || !device.isExternal) {
+        if (Build.VERSION.SDK_INT < 29 || device == null || device.isVirtual || !device.isExternal) {
             if (learning) status = "Unattributed event: $detail (not mapped)"
             return false
         }
@@ -145,6 +150,10 @@ class HardwarePttController(
                 } else status = "Need distinct press/release — hold PTT and retry"
             }
             return true // Learning never transmits.
+        }
+        if (held?.id == event.deviceId && event.action == KeyEvent.ACTION_UP && event.isCanceled) {
+            release()
+            return true
         }
         if (key != mapping) return false
         if (event.action == KeyEvent.ACTION_DOWN) {

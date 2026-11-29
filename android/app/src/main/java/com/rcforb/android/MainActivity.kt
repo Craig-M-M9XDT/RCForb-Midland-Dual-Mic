@@ -27,6 +27,7 @@ import com.rcforb.android.ui.radio.RadioScreen
 class MainActivity : FragmentActivity() {
     private var vm: ConnectionManagerViewModel? = null
     private lateinit var hardwarePtt: HardwarePttController
+    private var resumed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -56,15 +57,17 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
         if (::hardwarePtt.isInitialized) hardwarePtt.setForeground(hasWindowFocus())
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (::hardwarePtt.isInitialized) hardwarePtt.setForeground(hasFocus)
+        if (::hardwarePtt.isInitialized) hardwarePtt.setForeground(hasFocus && resumed)
     }
 
     override fun onPause() {
+        resumed = false
         hardwarePtt.setForeground(false)
         super.onPause()
     }

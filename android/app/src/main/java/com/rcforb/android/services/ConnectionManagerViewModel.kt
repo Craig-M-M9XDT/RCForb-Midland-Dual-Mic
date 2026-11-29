@@ -76,6 +76,7 @@ class ConnectionManagerViewModel : ViewModel() {
     private val _pttRequested = MutableStateFlow(false)
     val pttRequested: StateFlow<Boolean> = _pttRequested
     private var pttSendJob: Job? = null
+    private var requestedTxButton: String? = null
 
     // MARK: - Authentication
 
@@ -270,13 +271,14 @@ class ConnectionManagerViewModel : ViewModel() {
     fun sendPTT(on: Boolean): Boolean {
         if (on && (_connectionState.value != ConnectionState.CONNECTED ||
                 (tcpClient == null && udpClient == null))) return false
-        val txButton = getTXButton()
+        val txButton = if (on) getTXButton() else requestedTxButton
         val tcp = tcpClient
         val udp = udpClient
         // V7 requires the command socket's TX button for both edges.
         if (on && tcp != null && txButton == null) return false
         if (_pttRequested.value == on) return false
         _pttRequested.value = on
+        requestedTxButton = if (on) txButton else null
         val previous = pttSendJob
         pttSendJob = viewModelScope.launch(Dispatchers.IO) {
             previous?.join()
