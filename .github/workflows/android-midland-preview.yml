@@ -34,6 +34,7 @@ jobs:
       - name: Verify APK signature
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app/build/outputs/apk/debug/app-debug.apk | grep -F "sdkVersion:'26'"
           cp app/build/outputs/apk/debug/app-debug.apk RCForb-Midland-preview.apk
           sha256sum RCForb-Midland-preview.apk > RCForb-Midland-preview.apk.sha256
       - uses: actions/upload-artifact@v4
@@ -51,5 +52,5 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" RCForb-Midland-preview.apk RCForb-Midland-preview.apk.sha256 --clobber
           else
-            gh release create "$tag" RCForb-Midland-preview.apk RCForb-Midland-preview.apk.sha256 --target "$GITHUB_SHA" --prerelease --title "RCForb Midland Android preview ${GITHUB_SHA:0:12}" --notes "Experimental GAIA PTT and Android communication audio routing. Android 12+ for native Midland audio. Debug-signed test build; physical hardware validation pending. Use a dummy load for testing."
+            gh release create "$tag" RCForb-Midland-preview.apk RCForb-Midland-preview.apk.sha256 --target "$GITHUB_SHA" --prerelease --title "RCForb Midland Android preview ${GITHUB_SHA:0:12}" --notes "Experimental GAIA PTT and Android communication audio routing. Experimental Android 8–11 legacy SCO and Android 12+ communication audio. Debug-signed test build; physical hardware validation pending. Use a dummy load for testing."
           fi
