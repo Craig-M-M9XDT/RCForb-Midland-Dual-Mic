@@ -32,6 +32,15 @@ public final class MidlandBluetooth: NSObject, ObservableObject, CBCentralManage
     private var subscriptionStarted = false
     private var notificationChannels:[CBCharacteristic] = []
     private var registrationSent=false
+    private var pollChannels:[CBCharacteristic]=[]
+    private var pollTimer:Timer?
+    private var pollInFlight:CBCharacteristic?
+    private var pollStarted=0.0
+    private var pollIndex=0
+    private var lastRead:[CBUUID:Data]=[:]
+    private var pollDown=Set<CBUUID>()
+    @Published public private(set) var pollPairDetected=false
+    @Published public private(set) var readCount=0
     private var remainingServices=Set<CBUUID>()
     private var timeout: DispatchWorkItem?
     private var holdTimeout: DispatchWorkItem?
@@ -57,6 +66,7 @@ public final class MidlandBluetooth: NSObject, ObservableObject, CBCentralManage
     public func connect(_ id: UUID) {
         guard let target = discovered[id], peripheral == nil, central?.state == .poweredOn else { return }
         central?.stopScan()
+        characteristicReport=[];lastPacket="—";readCount=0;pollPairDetected=false
         peripheral = target
         target.delegate = self
         status = "Connecting to " + (target.name ?? "accessory")
@@ -94,6 +104,7 @@ public final class MidlandBluetooth: NSObject, ObservableObject, CBCentralManage
         subscriptionStarted = false
         registrationSent=false
         notificationChannels=[]
+        pollTimer?.invalidate();pollTimer=nil;pollInFlight=nil;pollChannels=[];pollIndex=0;lastRead=[:];pollDown=[];pollPairDetected=false
         remainingServices=[]
         connected = false
         verified = false
@@ -165,11 +176,17 @@ public final class MidlandBluetooth: NSObject, ObservableObject, CBCentralManage
             let chars=service.characteristics ?? []
             guard let c=chars.first(where:{$0.uuid==commandID && writable($0)}) else{continue}
             let channels=chars.filter{($0.uuid==responseID || $0.uuid==dataID || $0.uuid==commandID) && notifiable($0)}
-            guard !channels.isEmpty else{continue}
+            let readable=chars.filter{($0.uuid==responseID || $0.uuid==dataID) && $0.properties.contains(.read)}
+            guard !channels.isEmpty || !readable.isEmpty else{continue}
             command=c
             response=chars.first(where:{$0.uuid==responseID})
             data=chars.first(where:{$0.uuid==dataID})
             notificationChannels=channels
+            pollChannels=readable
+            if channels.isEmpty {
+                characteristicReport.append("Read-based GAIA: diagnostic polling; RF PTT disabled until verified")
+                subscriptionStarted=true;sendRegistration(peripheral);return
+            }
             pending=Set(channels.map{$0.uuid})
             status="Subscribing to GAIA event channels"
             for channel in channels {peripheral.setNotifyValue(true,for:channel)}
@@ -191,7 +208,7 @@ public final class MidlandBluetooth: NSObject, ObservableObject, CBCentralManage
             notificationChannels.removeAll{$0 === characteristic}
         }
         guard pending.isEmpty else{return}
-        guard !notificationChannels.isEmpty else{disconnect();status="All GAIA subscriptions failed — see report";return}
+        guard !notificationChannels.isEmpty || !pollChannels.isEmpty else{disconnect();status="All GAIA subscriptions failed — see report";return}
         subscriptionStarted=true
         sendRegistration(peripheral)
     }
@@ -210,14 +227,52 @@ public final class MidlandBluetooth: NSObject, ObservableObject, CBCentralManage
     }
     private func finishRegistration(){
         timeout?.cancel();connected=true
-        status="Registration sent — hold and release digital PTT"
+        if notificationChannels.isEmpty {
+            status="Registration sent — polling read characteristics (diagnostic only)"
+            pollTimer?.invalidate()
+            pollTimer=Timer.scheduledTimer(withTimeInterval:0.075,repeats:true){[weak self] _ in self?.pollTick()}
+            pollTick()
+        } else {status="Registration sent — hold and release digital PTT"}
     }
     public func peripheral(_ peripheral:CBPeripheral,didWriteValueFor characteristic:CBCharacteristic,error:Error?) {
         guard self.peripheral === peripheral,characteristic === command,registrationSent else{return}
         if let error=error {characteristicReport.append("Write failed: "+error.localizedDescription);disconnect();status="GAIA registration write failed";return}
         finishRegistration()
     }
+    private func pollTick(){
+        guard connected,let peripheral=peripheral,!pollChannels.isEmpty else{return}
+        let now=ProcessInfo.processInfo.systemUptime
+        if pollInFlight != nil {
+            if now-pollStarted>2 {characteristicReport.append("Read timeout");disconnect();status="GAIA read timed out"}
+            return
+        }
+        let c=pollChannels[pollIndex % pollChannels.count];pollIndex=(pollIndex+1)%pollChannels.count
+        pollInFlight=c;pollStarted=now;peripheral.readValue(for:c)
+    }
+    private func handlePoll(_ c:CBCharacteristic,_ error:Error?){
+        pollInFlight=nil
+        if let error=error {characteristicReport.append("Read failed "+c.uuid.uuidString+": "+error.localizedDescription);disconnect();status="GAIA read failed — see report";return}
+        guard let value=c.value else{return}
+        readCount+=1
+        let old=lastRead[c.uuid];lastRead[c.uuid]=value
+        guard old != value else{return}
+        let hex=value.map{String(format:"%02X",$0)}.joined(separator:" ")
+        lastPacket=hex.isEmpty ? "(empty)" : hex
+        characteristicReport.append("READ \(c.uuid.uuidString): \(String(lastPacket.prefix(256)))")
+        if characteristicReport.count>80 {characteristicReport.remove(at:8)}
+        // Initial values may be stale. Only transitions after the first read
+        // are evidence, and never send RF PTT from this diagnostic path.
+        guard old != nil,let edge=MidlandGAIA.edge(value,reversed:reversed) else{return}
+        if edge == .down {
+            pollDown.insert(c.uuid);pressed=true;status="Polled PTT down — diagnostic only"
+        } else if pollDown.remove(c.uuid) != nil {
+            pressed=false;pollPairDetected=true;status="Polled PTT down/up detected — diagnostic only"
+        }
+    }
     public func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        if self.peripheral === peripheral,connected,notificationChannels.isEmpty,pollInFlight === characteristic {
+            handlePoll(characteristic,error);return
+        }
         guard self.peripheral === peripheral, connected, error == nil,
               notificationChannels.contains(where:{$0 === characteristic}), let value = characteristic.value else { return }
         lastPacket = value.map { String(format: "%02X", $0) }.joined(separator: " ")
