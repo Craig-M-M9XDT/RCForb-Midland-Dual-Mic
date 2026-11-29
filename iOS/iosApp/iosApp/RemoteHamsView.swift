@@ -11,6 +11,13 @@ final class RemoteHamsModel: ObservableObject {
     @Published var error: String?
     @Published var search = ""
     private var passwordMD5: String?
+    private var loginUser = ""
+    let radio = RadioSession()
+
+    func connect(_ station: RemoteStation) {
+        guard authenticated, let hash = passwordMD5 else { return }
+        radio.connect(station: station, user: loginUser, passwordMD5: hash)
+    }
     private let api = RemoteHamsClient()
     private var generation = 0
     private var task: Task<Void, Never>?
@@ -29,6 +36,7 @@ final class RemoteHamsModel: ObservableObject {
                 try await api.authenticate(user: user, passwordMD5: hash)
                 guard token == generation, !Task.isCancelled else { return }
                 passwordMD5 = hash
+                loginUser = user
                 authenticated = true
                 busy = false
                 refresh()
@@ -62,6 +70,8 @@ final class RemoteHamsModel: ObservableObject {
     }
 
     func logout() {
+        radio.disconnect()
+        loginUser = ""
         generation += 1
         task?.cancel()
         task = nil
@@ -84,6 +94,7 @@ final class RemoteHamsModel: ObservableObject {
 
 struct RemoteHamsView: View {
     @StateObject private var model = RemoteHamsModel()
+    @Environment(\.scenePhase) private var phase
     var body: some View {
         NavigationStack {
             if model.authenticated {
@@ -106,8 +117,8 @@ struct RemoteHamsView: View {
                                         Text("Command port: \(station.port)")
                                         Text("VoIP port: \(station.voipPort)")
                                     }
-                                    Section("Development preview") {
-                                        Text("V7/V10 station connection, audio and transmit control are not implemented yet. No radio connection is made from this screen.")
+                                    RadioConnectionPanel(station: station, session: model.radio) {
+                                        model.connect(station)
                                     }
                                 }.navigationTitle(station.name)
                             } label: {
@@ -143,12 +154,41 @@ struct RemoteHamsView: View {
                         if let error = model.error { Text(error).foregroundStyle(.red) }
                     }
                     Section("About this preview") {
-                        Text("Login and station discovery only. The Midland tab tests physical PTT without transmitting.")
+                        Text("Login, station discovery and receive-only connection diagnostics. The Midland tab tests physical PTT without transmitting.")
                         Text("Passwords are not stored. Authentication uses HTTPS; the legacy public station feed uses HTTP.").font(.caption)
                     }
                 }
                 .navigationTitle("RCForb")
             }
         }
+        .onChange(of: phase) { next in if next != .active { model.radio.disconnect() } }
+    }
+}
+
+struct RadioConnectionPanel: View {
+    let station: RemoteStation
+    @ObservedObject var session: RadioSession
+    let connect: () -> Void
+    @State private var confirm = false
+    var body: some View {
+        Section("Receive-only connection test") {
+            Text(session.status)
+            if session.active {
+                Text(session.stationName + " · " + session.transport)
+                Text("Commands: \(session.receivedCommands) · Audio packets: \(session.audioPackets)")
+                if !session.frequency.isEmpty { Text("Frequency: " + session.frequency) }
+                Button("Disconnect", role: .destructive) { session.disconnect() }
+            } else {
+                Button("Connect (diagnostic)") { confirm = true }
+            }
+            Text("Audio is counted but not played. Tuning and PTT are disabled.").font(.caption)
+        }
+        .confirmationDialog("Connect to this station?", isPresented: $confirm, titleVisibility: .visible) {
+            Button("Connect to trusted station") { connect() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Legacy RCForb station links are not encrypted. The station receives your username and password hash. Connect only to a station you trust; the public directory is not authenticated.")
+        }
+        .onDisappear { if session.active && session.stationName == station.name { session.disconnect() } }
     }
 }
