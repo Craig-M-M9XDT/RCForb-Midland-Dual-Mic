@@ -21,41 +21,56 @@ jobs:
         run: swift test --package-path iOS/RCForbCore
       - name: Build RCForb iOS simulator diagnostic
         run: |
-          xcodebuild -project iOS/iosApp/iosApp.xcodeproj -scheme iosApp -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/RCForbBuild" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -project iOS/iosApp/iosApp.xcodeproj -scheme iosApp -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/RCForbBuild" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" RCFORB_SOURCE_COMMIT="$GITHUB_SHA" build
       - name: Archive simulator build
-        run: ditto -c -k --keepParent "$RUNNER_TEMP/RCForbBuild/Build/Products/Debug-iphonesimulator/RCForb.app" RCForb-iOS-simulator.zip
+        run: |
+          build_id="${GITHUB_SHA:0:12}"
+          ditto -c -k --keepParent "$RUNNER_TEMP/RCForbBuild/Build/Products/Debug-iphonesimulator/RCForb.app" "RCForb-iOS-simulator-$build_id.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: RCForb-iOS-simulator
-          path: RCForb-iOS-simulator.zip
+          name: RCForb-iOS-simulator-${{ github.sha }}
+          path: RCForb-iOS-simulator-*.zip
           if-no-files-found: error
       - name: Build unsigned ARM64 iPhone app
         run: |
-          xcodebuild -project iOS/iosApp/iosApp.xcodeproj -scheme iosApp -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/RCForbDevice" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          xcodebuild -project iOS/iosApp/iosApp.xcodeproj -scheme iosApp -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/RCForbDevice" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" RCFORB_SOURCE_COMMIT="$GITHUB_SHA" build
       - name: Verify device binary and package unsigned IPA
         run: |
           APP="$RUNNER_TEMP/RCForbDevice/Build/Products/Release-iphoneos/RCForb.app"
+          build_id="${GITHUB_SHA:0:12}"
+          ipa="RCForb-iOS-unsigned-$build_id.ipa"
           test -f "$APP/RCForb"
           xcrun lipo "$APP/RCForb" -verify_arch arm64
           xcrun vtool -show-build "$APP/RCForb" | tee device-platform.txt
           grep -Eiq '^[[:space:]]*platform[[:space:]]+IOS[[:space:]]*$' device-platform.txt
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :RCForbSourceCommit' "$APP/Info.plist")" = "$GITHUB_SHA"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist")" = "$GITHUB_RUN_NUMBER"
           mkdir -p Payload
           ditto "$APP" Payload/RCForb.app
-          ditto -c -k --keepParent Payload RCForb-iOS-unsigned.ipa
-          unzip -t RCForb-iOS-unsigned.ipa
-          shasum -a 256 RCForb-iOS-unsigned.ipa > RCForb-iOS-unsigned.ipa.sha256
+          ditto -c -k --keepParent Payload "$ipa"
+          unzip -t "$ipa"
+          shasum -a 256 "$ipa" > "$ipa.sha256"
       - uses: actions/upload-artifact@v4
         with:
-          name: RCForb-iOS-device-unsigned
+          name: RCForb-iOS-device-unsigned-${{ github.sha }}
           path: |
-            RCForb-iOS-unsigned.ipa
-            RCForb-iOS-unsigned.ipa.sha256
+            RCForb-iOS-unsigned-*.ipa
+            RCForb-iOS-unsigned-*.ipa.sha256
             device-platform.txt
           if-no-files-found: error
       - name: Publish iPhone sideloading preview
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="ios-preview-${GITHUB_SHA:0:12}"
-          gh release create "$tag" RCForb-iOS-unsigned.ipa RCForb-iOS-unsigned.ipa.sha256 --target "$GITHUB_SHA" --prerelease --title "RCForb iOS device preview ${GITHUB_SHA:0:12}" --notes "Unsigned ARM64 iPhone/iPad build, iOS 16+. Must be signed and provisioned before installation using a sideloading tool or Xcode. Automated tests and device compilation only; no physical radio or microphone validation. Test with an authorized dummy-load station."
+          build_id="${GITHUB_SHA:0:12}"
+          tag="ios-preview-$build_id"
+          ipa="RCForb-iOS-unsigned-$build_id.ipa"
+          notes="Unsigned ARM64 iPhone/iPad build, iOS 16+. Source commit $GITHUB_SHA; CI build $GITHUB_RUN_NUMBER. Must be signed and provisioned before installation using a sideloading tool or Xcode. Automated tests and device compilation only; no physical radio or microphone validation. Test with an authorized dummy-load station."
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$ipa" "$ipa.sha256" --clobber
+          else
+            gh release create "$tag" "$ipa" "$ipa.sha256" --target "$GITHUB_SHA" --prerelease --title "RCForb iOS device preview $build_id" --notes "$notes"
+          fi
+          release_url="$(gh release view "$tag" --json url --jq .url)"
+          printf '### iOS preview\n\n- Commit: `%s`\n- Build: `%s`\n- Release: %s\n' "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" "$release_url" >> "$GITHUB_STEP_SUMMARY"

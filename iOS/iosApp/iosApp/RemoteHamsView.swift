@@ -187,6 +187,7 @@ struct RemoteHamsView: View {
                 Form {
                     Section("Account") { LabeledContent("Callsign",value:model.username); Button("Sign out") { model.logout(); selected=nil; settings=false } }
                     Section("Station preferences") { Toggle("Show saved stations only",isOn:$favoritesOnly); Button("Clear saved stations",role:.destructive) { savedIDs="" } }
+                    Section("Build") { Text(AppBuildInfo.summary).font(.caption.monospaced()).textSelection(.enabled) }
                     Section("About") { Text("M9XDT RemoteLink · iOS preview"); Text("Original RCForb: Ramon E. Tristani. Midland integration: Craig M (M9XDT).") }
                 }.navigationTitle("Settings").toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { settings=false } } }
             }

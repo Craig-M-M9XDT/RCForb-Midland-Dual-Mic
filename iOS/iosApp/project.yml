@@ -45,6 +45,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.rcforb.ios
         PRODUCT_NAME: RCForb
         INFOPLIST_FILE: iosApp/Info.plist
+        CURRENT_PROJECT_VERSION: "1"
+        RCFORB_SOURCE_COMMIT: local
         # Don't auto-generate keys — we ship a hand-curated Info.plist.
         GENERATE_INFOPLIST_FILE: NO
         TARGETED_DEVICE_FAMILY: "1,2"   # iPhone + iPad

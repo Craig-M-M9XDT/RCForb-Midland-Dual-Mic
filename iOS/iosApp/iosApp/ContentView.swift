@@ -2,6 +2,17 @@ import SwiftUI
 import UIKit
 import MidlandPTT
 
+enum AppBuildInfo {
+    private static let info = Bundle.main.infoDictionary ?? [:]
+    static let version = info["CFBundleShortVersionString"] as? String ?? "unknown"
+    static let build = info["CFBundleVersion"] as? String ?? "unknown"
+    static let commit: String = {
+        let value = info["RCForbSourceCommit"] as? String ?? "unknown"
+        return value.count > 12 ? String(value.prefix(12)) : value
+    }()
+    static var summary: String { "Version \(version) (\(build)) · \(commit)" }
+}
+
 struct ContentView: View {
     @StateObject private var mic = MidlandBluetooth()
     @StateObject private var audio = MidlandAudio()
@@ -54,6 +65,7 @@ struct ContentView: View {
                     }
                     Section("About") {
                         Text("Experimental GATT diagnostic. Login, lobby and receive-only connection diagnostics are available in the RCForb tab; receive playback and explicitly armed TX are experimental.")
+                        Text(AppBuildInfo.summary).font(.caption.monospaced()).textSelection(.enabled)
                     }
                 }.navigationTitle("Midland PTT")
             }
