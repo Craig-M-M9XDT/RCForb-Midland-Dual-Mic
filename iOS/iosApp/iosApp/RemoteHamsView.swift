@@ -191,7 +191,7 @@ struct RemoteHamsView: View {
                 }.navigationTitle("Settings").toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { settings=false } } }
             }
         }
-        .onChange(of:phase) { next in if next != .active { midlandArmed=false; model.radio.disconnect() } }
+        .onChange(of:phase) { next in if next != .active { midlandArmed=false;model.radio.disarmTX() }; if next == .background { model.radio.disconnect() } }
         .onDisappear { midlandArmed=false; model.radio.disconnect() }
     }
     private func toggle(_ id:String) {
@@ -367,18 +367,21 @@ private struct RadioDashboard: View {
                     Text(station.name);Text(station.host)
                     LabeledContent("Command port",value:String(station.port));LabeledContent("Audio port",value:String(station.voipPort))
                 }
-                Section("Receiver") { Text(playback.status);Text(playback.route);LabeledContent("Decoded",value:String(playback.decoded));LabeledContent("Dropped",value:String(playback.dropped)) }
+                Section("Receiver") { Text(playback.status);Text(playback.route);LabeledContent("Decoded",value:String(playback.decoded));LabeledContent("Dropped",value:String(playback.dropped));LabeledContent("Underruns",value:String(playback.underruns)) }
                 Section("Midland / live microphone") {
                     Text(mic.status);Button("Scan for Midland") { mic.scan() }
                     ForEach(mic.devices) { device in Button(device.name) { session.disarmTX();mic.connect(device.id) } }
                     Toggle("Reverse PTT",isOn:$mic.reversed)
                     Button("Disconnect Midland",role:.destructive) { session.disarmTX();mic.disconnect() }
+                    Button("Use iPhone microphone") { session.disarmTX();midlandArmed=false;playback.configurePhoneMic(session.codec) }.disabled(!session.active)
                     Button("Configure live HFP audio") { session.disarmTX();playback.configureHFP() }.disabled(!session.active)
                     ForEach(playback.hfpDevices.keys.sorted(),id:\.self) { id in
                         Button((playback.hfpDevices[id] ?? id)+(playback.selectedHFP == id ? " ✓" : "")) { session.disarmTX();playback.selectHFP(id) }
                     }
                     Button("Check live microphone") { playback.prepareMic(session.codec) }.disabled(!session.active || playback.selectedHFP==nil || playback.micReady)
                     Text(playback.micStatus).font(.caption)
+                    ProgressView(value:Double(min(1,playback.microphoneLevel*5)))
+                    Text("TX audio packets encoded: \(playback.encodedPackets)").font(.caption)
                 }
                 Section("Transmission — experimental") {
                     Button(session.txArmed ? "Disarm TX" : "Arm TX") { if session.txArmed { session.disarmTX() } else { confirmTX=true } }.disabled(!session.txArmed && (!session.canArmTX || !playback.canTransmit))

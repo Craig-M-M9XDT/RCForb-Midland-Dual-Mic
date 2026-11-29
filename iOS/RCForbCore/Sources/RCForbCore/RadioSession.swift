@@ -59,7 +59,8 @@ public final class RadioSession: ObservableObject {
         (mode == "V10 UDP" || (audioReady && txButton != nil)) && !releasePending
     }
     public func armTX() {
-        guard canArmTX, audioEligible?() == true else { txStatus = "TX blocked: station or audio not ready"; return }
+        guard canArmTX else { txStatus = "TX blocked: station access / TX permission / state not confirmed"; return }
+        guard audioEligible?() == true else { txStatus = "TX blocked: microphone route or signal not ready"; return }
         txArmed = true; txStatus = "Armed — hold PTT"
     }
     public func disarmTX(_ reason: String = "TX disarmed") {
@@ -68,7 +69,9 @@ public final class RadioSession: ObservableObject {
         txStatus = reason
     }
     @discardableResult public func pressPTT(_ owner: PTTGate.Owner) -> Bool {
-        guard gate.press(owner, eligible: txArmed && canArmTX && audioEligible?() == true, now: now) else { return false }
+        guard gate.press(owner, eligible: txArmed && canArmTX && audioEligible?() == true, now: now) else {
+            if gate.owner == nil { txStatus = !txArmed ? "PTT blocked: arm TX in settings" : audioEligible?() != true ? "PTT blocked: microphone not ready" : "PTT blocked: station access or cooldown" };return false
+        }
         latchedButton = txButton; txOwner = owner; txGranted = false
         txStatus = "Waiting for server PTT grant"
         // Queue both request edges in order on the command socket. V7 marker uses audio socket.
@@ -147,7 +150,8 @@ public final class RadioSession: ObservableObject {
         let token = epoch
         let host = NWEndpoint.Host(station.host)
         let udp = kind == "V10 UDP"
-        let c = NWConnection(host: host, port: port, using: udp ? .udp : .tcp)
+        let tcpOptions=NWProtocolTCP.Options();tcpOptions.noDelay=true
+        let c = NWConnection(host: host, port: port, using: udp ? .udp : NWParameters(tls:nil,tcp:tcpOptions))
         command = c
         c.stateUpdateHandler = { [weak self, weak c] state in
             guard let self = self, let c = c, self.epoch == token else { return }
@@ -165,7 +169,8 @@ public final class RadioSession: ObservableObject {
         }
         c.start(queue: .main)
         if !udp {
-            let a = NWConnection(host: host, port: audioPort, using: .tcp)
+            let options=NWProtocolTCP.Options();options.noDelay=true
+            let a = NWConnection(host: host, port: audioPort, using: NWParameters(tls:nil,tcp:options))
             audio = a
             a.stateUpdateHandler = { [weak self, weak a] state in
                 guard let self = self, let a = a, self.epoch == token else { return }

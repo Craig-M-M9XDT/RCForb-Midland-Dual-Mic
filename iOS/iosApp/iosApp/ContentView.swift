@@ -61,7 +61,8 @@ struct ContentView: View {
             if next != 1 { audio.close() } else { model.radio.disconnect() }
         }
         .onChange(of: phase) { next in
-            if next != .active { midlandArmed = false; model.radio.disconnect(); mic.disconnect(); audio.close() }
+            if next != .active { midlandArmed = false; model.radio.disarmTX() }
+            if next == .background { model.radio.disconnect(); mic.disconnect(); audio.close() }
         }
     }
 }
