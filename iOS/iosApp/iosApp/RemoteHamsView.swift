@@ -1,5 +1,6 @@
 import SwiftUI
 import RCForbCore
+import MidlandPTT
 
 @MainActor
 final class RemoteHamsModel: ObservableObject {
@@ -19,6 +20,11 @@ final class RemoteHamsModel: ObservableObject {
         let audio = playback
         radio.onRXAudio = { [weak audio] packet, codec in audio?.receive(packet, codec: codec) }
         radio.onEnded = { [weak audio] in audio?.stop() }
+        let link = radio
+        radio.audioEligible = { [weak audio] in audio?.canTransmit == true }
+        radio.onTXChanged = { [weak audio] granted in audio?.setTransmit(granted) }
+        audio.onMicLost = { [weak link] in link?.disarmTX("Audio route lost") }
+        audio.onEncoded = { [weak link] packet,time in link?.sendTXAudio(packet,capturedAt:time) }
     }
 
     func connect(_ station: RemoteStation) {
@@ -100,7 +106,9 @@ final class RemoteHamsModel: ObservableObject {
 }
 
 struct RemoteHamsView: View {
-    @StateObject private var model = RemoteHamsModel()
+    @ObservedObject var model: RemoteHamsModel
+    @ObservedObject var mic: MidlandBluetooth
+    @Binding var midlandArmed: Bool
     @Environment(\.scenePhase) private var phase
     var body: some View {
         NavigationStack {
@@ -124,7 +132,7 @@ struct RemoteHamsView: View {
                                         Text("Command port: \(station.port)")
                                         Text("VoIP port: \(station.voipPort)")
                                     }
-                                    RadioConnectionPanel(station: station, session: model.radio, playback: model.playback) {
+                                    RadioConnectionPanel(station: station, session: model.radio, playback: model.playback, mic: mic, midlandArmed: $midlandArmed) {
                                         model.connect(station)
                                     }
                                 }.navigationTitle(station.name)
@@ -177,8 +185,12 @@ struct RadioConnectionPanel: View {
     let station: RemoteStation
     @ObservedObject var session: RadioSession
     @ObservedObject var playback: RadioPlayback
+    @ObservedObject var mic: MidlandBluetooth
+    @Binding var midlandArmed: Bool
     let connect: () -> Void
     @State private var confirm = false
+    @State private var confirmTX = false
+    @GestureState private var touchHeld = false
     var body: some View {
         Section("Radio connection") {
             Text(session.status)
@@ -201,7 +213,46 @@ struct RadioConnectionPanel: View {
                 Text("Choose your Bluetooth speaker in iOS Control Centre.").font(.caption)
             }
             if session.active && session.serverStateReceived { RadioControlsView(session: session) }
-            Text("Transmission remains disabled.").font(.caption)
+            if session.active && session.serverStateReceived {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Experimental TX — dummy-load testing only").font(.headline)
+                    Button("Configure live HFP audio") { session.disarmTX(); playback.configureHFP() }
+                    ForEach(playback.hfpDevices.keys.sorted(), id: \.self) { id in
+                        Button((playback.hfpDevices[id] ?? id) + (playback.selectedHFP == id ? " ✓" : "")) {
+                            session.disarmTX(); playback.selectHFP(id)
+                        }
+                    }
+                    Button("Check live microphone") { playback.prepareMic(session.codec) }.disabled(playback.selectedHFP == nil || playback.micReady)
+                    Text(playback.micStatus).font(.caption)
+                    Text(session.txStatus).font(.caption)
+                    Button(session.txArmed ? "Disarm TX" : "Arm TX") {
+                        if session.txArmed { session.disarmTX(); midlandArmed = false }
+                        else { confirmTX = true }
+                    }.disabled(!session.txArmed && (!session.canArmTX || !playback.canTransmit))
+                    Toggle("Use physical Midland PTT", isOn: $midlandArmed)
+                        .disabled(!midlandArmed && (!session.txArmed || !mic.connected || !mic.verified || mic.pressed))
+                    Text(session.txGranted ? "TX granted" : "Hold to talk")
+                        .frame(maxWidth: .infinity).padding()
+                        .background(session.txGranted ? Color.red : Color.gray.opacity(0.2))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .contentShape(Rectangle())
+                        .gesture(DragGesture(minimumDistance: 0).updating($touchHeld) { _,state,_ in state = true })
+                        .onChange(of: touchHeld) { held in
+                            if held && !midlandArmed { _ = session.pressPTT(.touch) }
+                            else { session.releasePTT(.touch) }
+                        }
+                        .allowsHitTesting(session.txArmed && !midlandArmed)
+                    Button("Emergency release", role: .destructive) { session.disarmTX(); midlandArmed = false }
+                    Text("Confirm the selected HFP input belongs to your Midland. Server-side timeout is required if connectivity fails.").font(.caption)
+                }
+                .buttonStyle(.borderless)
+                .onChange(of: session.txArmed) { armed in if !armed { midlandArmed = false } }
+                .onChange(of: midlandArmed) { armed in if !armed { session.releasePTT(.midland) } }
+                .alert("Enable experimental transmission?", isPresented: $confirmTX) {
+                    Button("Arm on authorised dummy-load station") { session.armTX() }
+                    Button("Cancel",role:.cancel) {}
+                } message: { Text("Only use a station you are authorised to operate. Verify the microphone and use a dummy load for the first tests.") }
+            }
         }
         .confirmationDialog("Connect to this station?", isPresented: $confirm, titleVisibility: .visible) {
             Button("Connect to trusted station") { connect() }
@@ -209,7 +260,7 @@ struct RadioConnectionPanel: View {
         } message: {
             Text("Legacy RCForb station links are not encrypted. The station receives your username and password hash. Connect only to a station you trust; the public directory is not authenticated.")
         }
-        .onDisappear { if session.active && session.stationName == station.name { session.disconnect() } }
+        .onDisappear { midlandArmed = false; if session.active && session.stationName == station.name { session.disconnect() } }
     }
 }
 

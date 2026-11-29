@@ -30,6 +30,10 @@ public enum RadioWire {
         guard let bytes = sid.data(using: .ascii), bytes.count <= 54 else { return nil }
         return le(54) + le(bytes.count) + bytes + Data(repeating: 0, count: 56 - bytes.count)
     }
+    public static func tcpAudio(_ payload: Data, type: UInt8 = 2) -> Data {
+        le(payload.count) + Data([type,0,0,0,0,0]) + payload
+    }
+    public static var pttMarker: Data { tcpAudio(Data("PTT".utf8), type: 1) }
     public static var ima: Data { le(3) + Data([2,0,0,0,0,0]) + Data("IMA".utf8) }
 }
 public struct TCPCommandParser {

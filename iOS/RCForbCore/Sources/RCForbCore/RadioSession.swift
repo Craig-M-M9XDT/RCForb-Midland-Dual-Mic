@@ -2,8 +2,8 @@ import Foundation
 import Network
 import Combine
 
-/// Foreground receive-only transport. All mutable state and callbacks run on the main queue.
-/// Explicit frequency and mode/filter controls; no TX or arbitrary command entry.
+/// Foreground radio transport. All mutable state and callbacks run on the main queue.
+/// Explicit radio controls and locally owned, server-granted PTT; no arbitrary command entry.
 public final class RadioSession: ObservableObject {
     @Published public private(set) var status = "Disconnected"
     @Published public private(set) var active = false
@@ -13,15 +13,75 @@ public final class RadioSession: ObservableObject {
     @Published public private(set) var frequency = ""
     @Published public private(set) var radioState = RadioSnapshot()
     public func tune(_ hz: Int, vfoB: Bool = false) {
-        guard active, loginSent, let cmd = radioState.frequencyCommand(hz, vfoB: vfoB) else { return }
+        guard active, loginSent, txOwner == nil, let cmd = radioState.frequencyCommand(hz, vfoB: vfoB) else { return }
         sendCommand(cmd)
     }
     public func selectDropdown(_ name: String, value: String) {
-        guard active, loginSent, let cmd = radioState.dropdownCommand(name, value: value) else { return }
+        guard active, loginSent, txOwner == nil, let cmd = radioState.dropdownCommand(name, value: value) else { return }
         sendCommand(cmd)
     }
     @Published public private(set) var serverStateReceived = false
     @Published public private(set) var transport = ""
+    @Published public private(set) var txArmed = false
+    @Published public private(set) var txOwner: PTTGate.Owner?
+    @Published public private(set) var txGranted = false
+    @Published public private(set) var txStatus = "TX disarmed"
+    public var onTXChanged: ((Bool) -> Void)?
+    public var audioEligible: (() -> Bool)?
+    private var gate = PTTGate()
+    private var latchedButton: String?
+    private var pendingAudio = 0
+    private var grantTime = 0.0
+    private var releasePending = false
+    public var codec: RadioCodec { mode == "V10 UDP" ? .opus : .speex }
+    private var txButton: String? {
+        if radioState.buttons["TX"] != nil { return "TX" }
+        if radioState.buttons["TXd"] != nil { return "TXd" }
+        return nil
+    }
+    public var canArmTX: Bool {
+        active && loginSent && radioState.ready && radioState.access == .open && radioState.txPermission &&
+        !radioState.pttGranted && (radioState.buttons["TX"] ?? 0) == 0 && (radioState.buttons["TXd"] ?? 0) == 0 &&
+        (mode == "V10 UDP" || (audioReady && txButton != nil)) && !releasePending
+    }
+    public func armTX() {
+        guard canArmTX, audioEligible?() == true else { txStatus = "TX blocked: station or audio not ready"; return }
+        txArmed = true; txStatus = "Armed — hold PTT"
+    }
+    public func disarmTX(_ reason: String = "TX disarmed") {
+        txArmed = false
+        releasePTT()
+        txStatus = reason
+    }
+    @discardableResult public func pressPTT(_ owner: PTTGate.Owner) -> Bool {
+        guard gate.press(owner, eligible: txArmed && canArmTX && audioEligible?() == true, now: now) else { return false }
+        latchedButton = txButton; txOwner = owner; txGranted = false
+        txStatus = "Waiting for server PTT grant"
+        // Queue both request edges in order on the command socket. V7 marker uses audio socket.
+        if let button = latchedButton { sendCommand("radio::button::" + button + "::1") }
+        if mode == "V10 UDP", let c = command { send(Data([3]), on: c) }
+        else if let a = audio { send(RadioWire.pttMarker, on: a) }
+        return true
+    }
+    public func releasePTT(_ owner: PTTGate.Owner? = nil) {
+        guard gate.release(owner, now: now) else { return }
+        txOwner = nil; txGranted = false; onTXChanged?(false)
+        if let button = latchedButton { sendCommand("radio::button::" + button + "::0") }
+        latchedButton = nil
+        if mode == "V10 UDP", let c = command { send(Data([6]), on: c) }
+        txStatus = txArmed ? "Armed — released" : "TX disarmed"
+    }
+    public func sendTXAudio(_ bytes: Data, capturedAt: Double) {
+        guard gate.owner != nil, gate.granted, txArmed, capturedAt >= grantTime,
+              now-capturedAt < 0.25, !bytes.isEmpty, bytes.count <= 4096 else { return }
+        guard audioEligible?() == true else { disarmTX("Audio route lost"); return }
+        guard pendingAudio < 4 else { disarmTX("TX audio queue stalled"); return }
+        guard let socket = mode == "V10 UDP" ? command : audio else { disarmTX("TX socket lost"); return }
+        pendingAudio += 1
+        send(mode == "V10 UDP" ? bytes : RadioWire.tcpAudio(bytes), on: socket) { [weak self] in
+            if let self = self { self.pendingAudio = max(0,self.pendingAudio-1) }
+        }
+    }
     public var onRXAudio: ((Data, String) -> Void)?
     public var onEnded: (() -> Void)?
     private var command: NWConnection?
@@ -142,6 +202,8 @@ public final class RadioSession: ObservableObject {
     private func tick() {
         guard active else { return }
         let time = now
+        if gate.expired(now: time) { disarmTX("PTT timeout — rearm required") }
+        if txArmed && audioEligible?() != true { disarmTX("Audio unavailable — rearm required") }
         if !loginSent && time - started > (mode == "V10 UDP" ? 3 : 8) {
             failed("No station response"); return
         }
@@ -201,6 +263,7 @@ public final class RadioSession: ObservableObject {
             var next = radioState
             next.apply(raw)
             if next != radioState { radioState = next }
+            if txArmed && (!radioState.txPermission || radioState.access == .closed) { disarmTX("Station TX permission lost") }
             if radioState.ready && !serverStateReceived {
                 serverStateReceived = true
                 status = "Radio state received — RX and tuning preview"
@@ -211,6 +274,13 @@ public final class RadioSession: ObservableObject {
         case .control(let value):
             var next = radioState; next.applyControl(value)
             if next != radioState { radioState = next }
+            if value == 3, gate.owner != nil, !gate.granted, txArmed {
+                guard audioEligible?() == true else { disarmTX("Audio unavailable"); return }
+                gate.grant(); txGranted = true; grantTime = now
+                txStatus = "Server granted PTT"; onTXChanged?(true)
+            } else if value == 6, gate.owner != nil {
+                disarmTX("Server revoked PTT")
+            }
             if value == 254 { finish("Station disconnected") }
         case .session(let sid):
             if loginSent, !resentSession, sid != user.lowercased() + "," + hash,
@@ -231,17 +301,21 @@ public final class RadioSession: ObservableObject {
         command?.cancel(); audio?.cancel(); command = nil; audio = nil
     }
     private func finish(_ reason: String) {
+        disarmTX()
         clearSockets()
+        pendingAudio = 0; releasePending = false
         target = nil; user = ""; hash = ""; active = false; status = reason
         radioState = RadioSnapshot(); serverStateReceived = false; frequency = ""
         onEnded?()
     }
     public func disconnect() {
-        // Best effort USEROUT; cancellation is bounded and no RF is keyed.
+        // Queue unkey before USEROUT; network loss cannot guarantee remote release.
+        disarmTX()
         if let c = command, commandReady {
             c.send(content: Data([254]), completion: .contentProcessed { _ in c.cancel() })
             command = nil
             c.stateUpdateHandler = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { c.cancel() }
         }
         finish("Disconnected")
     }

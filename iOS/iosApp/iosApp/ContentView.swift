@@ -6,10 +6,12 @@ struct ContentView: View {
     @StateObject private var mic = MidlandBluetooth()
     @StateObject private var audio = MidlandAudio()
     @State private var tab = 0
+    @StateObject private var model = RemoteHamsModel()
+    @State private var midlandArmed = false
     @Environment(\.scenePhase) private var phase
     var body: some View {
         TabView(selection: $tab) {
-            RemoteHamsView()
+            RemoteHamsView(model: model, mic: mic, midlandArmed: $midlandArmed)
                 .tabItem { Label("RCForb", systemImage: "radio") }.tag(0)
             NavigationStack {
                 List {
@@ -40,17 +42,26 @@ struct ContentView: View {
                         Text("Pair the Midland in iOS Settings first. Select the corresponding hands-free port. No recording is sent to a radio; the temporary file is deleted after playback.").font(.caption)
                     }
                     Section("About") {
-                        Text("Experimental GATT diagnostic. Login, lobby and receive-only connection diagnostics are available in the RCForb tab; receive playback is experimental and transmit control is not yet implemented.")
+                        Text("Experimental GATT diagnostic. Login, lobby and receive-only connection diagnostics are available in the RCForb tab; receive playback and explicitly armed TX are experimental.")
                     }
                 }.navigationTitle("Midland PTT")
             }
             .tabItem { Label("Midland", systemImage: "mic") }.tag(1)
         }
+        .onAppear {
+            let radio = model.radio
+            mic.onEdge = { edge in
+                guard midlandArmed, tab == 0 else { return }
+                if edge == .down { _ = radio.pressPTT(.midland) } else { radio.releasePTT(.midland) }
+            }
+            mic.onInvalidated = { radio.disarmTX("Midland link lost or changed"); midlandArmed = false }
+        }
         .onChange(of: tab) { next in
-            if next != 1 { audio.close() }
+            midlandArmed = false; model.radio.disarmTX()
+            if next != 1 { audio.close() } else { model.radio.disconnect() }
         }
         .onChange(of: phase) { next in
-            if next != .active { mic.disconnect(); audio.close() }
+            if next != .active { midlandArmed = false; model.radio.disconnect(); mic.disconnect(); audio.close() }
         }
     }
 }
