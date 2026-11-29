@@ -25,7 +25,7 @@ struct ContentView: View {
                         }
                     }
                     Section("About") {
-                        Text("Experimental GATT diagnostic. Login, lobby and receive-only connection diagnostics are available in the RCForb tab; audio playback and transmit control are not yet implemented.")
+                        Text("Experimental GATT diagnostic. Login, lobby and receive-only connection diagnostics are available in the RCForb tab; receive playback is experimental and transmit control is not yet implemented.")
                     }
                 }.navigationTitle("Midland PTT")
             }

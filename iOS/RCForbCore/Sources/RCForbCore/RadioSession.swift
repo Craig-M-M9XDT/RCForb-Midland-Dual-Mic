@@ -14,6 +14,7 @@ public final class RadioSession: ObservableObject {
     @Published public private(set) var serverStateReceived = false
     @Published public private(set) var transport = ""
     public var onRXAudio: ((Data, String) -> Void)?
+    public var onEnded: (() -> Void)?
     private var command: NWConnection?
     private var audio: NWConnection?
     private var mode = ""
@@ -217,6 +218,7 @@ public final class RadioSession: ObservableObject {
     private func finish(_ reason: String) {
         clearSockets()
         target = nil; user = ""; hash = ""; active = false; status = reason
+        onEnded?()
     }
     public func disconnect() {
         // Best effort USEROUT; cancellation is bounded and no RF is keyed.

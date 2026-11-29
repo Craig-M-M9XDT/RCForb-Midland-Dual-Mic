@@ -13,6 +13,13 @@ final class RemoteHamsModel: ObservableObject {
     private var passwordMD5: String?
     private var loginUser = ""
     let radio = RadioSession()
+    let playback = RadioPlayback()
+
+    init() {
+        let audio = playback
+        radio.onRXAudio = { [weak audio] packet, codec in audio?.receive(packet, codec: codec) }
+        radio.onEnded = { [weak audio] in audio?.stop() }
+    }
 
     func connect(_ station: RemoteStation) {
         guard authenticated, let hash = passwordMD5 else { return }
@@ -117,7 +124,7 @@ struct RemoteHamsView: View {
                                         Text("Command port: \(station.port)")
                                         Text("VoIP port: \(station.voipPort)")
                                     }
-                                    RadioConnectionPanel(station: station, session: model.radio) {
+                                    RadioConnectionPanel(station: station, session: model.radio, playback: model.playback) {
                                         model.connect(station)
                                     }
                                 }.navigationTitle(station.name)
@@ -168,6 +175,7 @@ struct RemoteHamsView: View {
 struct RadioConnectionPanel: View {
     let station: RemoteStation
     @ObservedObject var session: RadioSession
+    @ObservedObject var playback: RadioPlayback
     let connect: () -> Void
     @State private var confirm = false
     var body: some View {
@@ -181,7 +189,17 @@ struct RadioConnectionPanel: View {
             } else {
                 Button("Connect (diagnostic)") { confirm = true }
             }
-            Text("Audio is counted but not played. Tuning and PTT are disabled.").font(.caption)
+            if session.active {
+                Button(playback.enabled ? "Mute receiver" : "Enable receive audio") {
+                    if playback.enabled { playback.stop() } else { playback.start() }
+                }
+                Text(playback.status)
+                Text("Output: " + playback.route)
+                Text("Decoded: \(playback.decoded) · Dropped: \(playback.dropped)")
+                Slider(value: $playback.volume, in: 0...1)
+                Text("Choose your Bluetooth speaker in iOS Control Centre.").font(.caption)
+            }
+            Text("Receive only. Tuning and PTT are disabled.").font(.caption)
         }
         .confirmationDialog("Connect to this station?", isPresented: $confirm, titleVisibility: .visible) {
             Button("Connect to trusted station") { connect() }
