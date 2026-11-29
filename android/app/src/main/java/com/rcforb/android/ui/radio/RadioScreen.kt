@@ -60,7 +60,7 @@ private val btnDesc = mapOf(
 )
 
 @Composable
-fun RadioScreen(vm: ConnectionManagerViewModel) {
+fun RadioScreen(vm: ConnectionManagerViewModel, hardwareOwnsPtt: Boolean = false) {
     val rs by vm.radioStateData.collectAsState()
     val si by vm.serverInfoData.collectAsState()
     val connectedStation by vm.connectedStation.collectAsState()
@@ -336,6 +336,7 @@ fun RadioScreen(vm: ConnectionManagerViewModel) {
                             )
                         }
                         PTTButton(isPTT, modifier = Modifier.weight(1f)) { on ->
+                            if (hardwareOwnsPtt) return@PTTButton
                             if (on && !hasMicPermission) {
                                 micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                 return@PTTButton

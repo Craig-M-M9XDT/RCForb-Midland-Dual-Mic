@@ -16,7 +16,9 @@ import java.util.UUID
 class MidlandPttController(
     private val context: Context,
     private val start: () -> Boolean,
-    private val stop: () -> Unit
+    private val stop: () -> Unit,
+    private val onLink: (String, String) -> Unit,
+    private val onUnlink: () -> Unit
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private var socket: BluetoothSocket? = null
@@ -55,7 +57,7 @@ class MidlandPttController(
             }
             val matches = adapter.bondedDevices.filter {
                 val name = it.name.orEmpty().replace(" ", "").replace("-", "")
-                name.contains("DUALMIKE", ignoreCase = true) || name.contains("CBTALK", ignoreCase = true)
+                name.contains("DUALMIKE", ignoreCase = true) || name.contains("DUALMIC", ignoreCase = true) || name.contains("CBTALK", ignoreCase = true)
             }
             if (matches.size != 1) {
                 status = if (matches.isEmpty()) "Midland: pair Dual Mike first" else "Midland: multiple matching devices; keep one paired"
@@ -86,6 +88,7 @@ class MidlandPttController(
                     handler.post {
                         if (token == generation) {
                             ready = true
+                            onLink(device.address, device.name.orEmpty())
                             status = "Midland: hold and release digital PTT (diagnostic only)"
                         }
                     }
@@ -157,6 +160,7 @@ class MidlandPttController(
         val link = socket
         socket = null
         runCatching { link?.close() }
+        onUnlink()
         status = "Midland: disconnected"
     }
 

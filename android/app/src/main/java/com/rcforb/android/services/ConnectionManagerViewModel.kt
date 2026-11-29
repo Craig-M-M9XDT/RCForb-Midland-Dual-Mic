@@ -70,7 +70,12 @@ class ConnectionManagerViewModel : ViewModel() {
     private val rotatorState = RotatorStateModel()
     private val ampState = AmpStateModel()
     private val switchState = SwitchStateModel()
-    val audioBridge = AudioBridge()
+    val audioBridge = AudioBridge().apply {
+        onTxAudioFailure = {
+            sendPTT(false)
+            _errorMessage.value = "TX audio route lost — transmission stopped"
+        }
+    }
 
     private var commandCount = 0
     private val _pttRequested = MutableStateFlow(false)
@@ -277,6 +282,10 @@ class ConnectionManagerViewModel : ViewModel() {
         // V7 requires the command socket's TX button for both edges.
         if (on && tcp != null && txButton == null) return false
         if (_pttRequested.value == on) return false
+        if (on && !audioBridge.startTX()) {
+            _errorMessage.value = "Microphone unavailable — TX blocked"
+            return false
+        }
         _pttRequested.value = on
         requestedTxButton = if (on) txButton else null
         val previous = pttSendJob
@@ -290,7 +299,7 @@ class ConnectionManagerViewModel : ViewModel() {
             tcp?.sendPTT(on)
             udp?.sendPTT(on)
         }
-        if (on) audioBridge.startTX() else audioBridge.stopTX()
+        if (!on) audioBridge.stopTX()
         return true
     }
 

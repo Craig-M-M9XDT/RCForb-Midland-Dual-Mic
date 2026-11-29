@@ -2,6 +2,10 @@ package com.rcforb.android.audio
 
 import android.Manifest
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
@@ -15,7 +19,7 @@ enum class CodecType { OPUS, SPEEX }
 
 class AudioBridge {
     private var codecType = CodecType.OPUS
-    private var isActive = false
+    @Volatile private var isActive = false
     private var rxPacketCount = 0
 
     private var audioTrack: AudioTrack? = null
@@ -27,10 +31,32 @@ class AudioBridge {
     private var speexEncoder: SpeexEncoder? = null
 
     // TX state / volume ducking
-    private var isTXActive = false
+    @Volatile private var isTXActive = false
     private var savedVolume: Float = 1.0f
     private var currentVolume: Float = 1.0f
-    private var audioRecord: AudioRecord? = null
+    @Volatile private var audioRecord: AudioRecord? = null
+    @Volatile private var midlandRequired = false
+    @Volatile private var midlandInput: AudioDeviceInfo? = null
+    @Volatile private var midlandOutput: AudioDeviceInfo? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    var onTxAudioFailure: (() -> Unit)? = null
+
+    fun setMidlandRoute(input: AudioDeviceInfo?, output: AudioDeviceInfo?, required: Boolean) {
+        if (midlandRequired == required && midlandInput?.id == input?.id && midlandOutput?.id == output?.id) return
+        stopTX()
+        midlandInput = input
+        midlandOutput = output
+        midlandRequired = required
+        synchronized(pendingPcm) {
+            if (isActive) {
+                runCatching { audioTrack?.release() }
+                audioTrack = null
+                pendingPcm.clear()
+                setupAudioTrack()
+                audioTrack?.setVolume(currentVolume)
+            }
+        }
+    }
     private var txJob: Job? = null
     private val txFrameSize = 960 // 20ms at 48kHz
 
@@ -66,6 +92,7 @@ class AudioBridge {
     }
 
     private fun setupAudioTrack() {
+        if (midlandRequired && midlandOutput == null) return
         val bufSize = AudioTrack.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_OUT_MONO,
@@ -75,8 +102,8 @@ class AudioBridge {
         audioTrack = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .setUsage(if (midlandRequired) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_MEDIA)
+                    .setContentType(if (midlandRequired) AudioAttributes.CONTENT_TYPE_SPEECH else AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build()
             )
             .setAudioFormat(
@@ -90,6 +117,7 @@ class AudioBridge {
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
 
+        midlandOutput?.let { audioTrack?.setPreferredDevice(it) }
         audioTrack?.play()
     }
 
@@ -148,12 +176,19 @@ class AudioBridge {
         }
         pendingPcm.clear()
 
-        audioTrack?.write(merged, 0, merged.size)
+        val track = audioTrack ?: return
+        if (midlandRequired && track.routedDevice?.id != midlandOutput?.id) {
+            // A non-blocking priming write lets Android establish the selected route.
+            track.write(ByteArray(merged.size), 0, merged.size, AudioTrack.WRITE_NON_BLOCKING)
+            return
+        }
+        track.write(merged, 0, merged.size, AudioTrack.WRITE_NON_BLOCKING)
     }
 
     @android.annotation.SuppressLint("MissingPermission")
-    fun startTX() {
-        if (!isActive || isTXActive) return
+    fun startTX(): Boolean {
+        if (isTXActive) return true
+        if (!isActive || (midlandRequired && (midlandInput == null || midlandOutput == null))) return false
         isTXActive = true
         Log.i("AudioBridge", "startTX: ducking volume from $currentVolume to 0.05")
 
@@ -175,20 +210,35 @@ class AudioBridge {
                 AudioFormat.ENCODING_PCM_16BIT
             )
             audioRecord = AudioRecord(
-                MediaRecorder.AudioSource.MIC,
+                if (midlandRequired) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.MIC,
                 txSampleRate,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
                 bufSize.coerceAtLeast(txFrame * 2 * 4)
             )
             Log.i("AudioBridge", "AudioRecord created: state=${audioRecord?.state}, rate=$txSampleRate, frame=$txFrame")
-            audioRecord?.startRecording()
+            val record = requireNotNull(audioRecord)
+            check(record.state == AudioRecord.STATE_INITIALIZED)
+            val expectedInput = midlandInput
+            val strict = midlandRequired
+            if (strict) check(expectedInput != null && record.setPreferredDevice(expectedInput))
+            record.startRecording()
+            check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING)
 
             txJob = audioScope.launch {
                 val buffer = ByteArray(txFrame * 2) // Int16 = 2 bytes per sample
                 var readCount = 0
-                while (isTXActive) {
-                    val read = audioRecord?.read(buffer, 0, buffer.size) ?: -1
+                val routeDeadline = SystemClock.elapsedRealtime() + 1000L
+                var routeConfirmed = false
+                while (isActive && isTXActive && audioRecord === record && isActive) {
+                    val read = try { record.read(buffer, 0, buffer.size) } catch (_: Exception) { -1 }
+                    if (audioRecord !== record || !isTXActive) break
+                    if (read <= 0 || (strict && record.routedDevice?.id != expectedInput?.id)) {
+                        if (read > 0 && !routeConfirmed && SystemClock.elapsedRealtime() < routeDeadline) continue
+                        mainHandler.post { if (audioRecord === record && isTXActive) onTxAudioFailure?.invoke() }
+                        break
+                    }
+                    routeConfirmed = true
                     readCount++
                     if (readCount <= 3) {
                         Log.i("AudioBridge", "TX read #$readCount: $read bytes (expected ${buffer.size}), recordState=${audioRecord?.recordingState}")
@@ -203,15 +253,19 @@ class AudioBridge {
                             if (readCount <= 3) {
                                 Log.i("AudioBridge", "TX frame #$readCount: ${encoded.size} bytes, first10=[${encoded.take(10).joinToString(",") { (it.toInt() and 0xFF).toString() }}]")
                             }
-                            onEncodedAudio?.invoke(encoded)
+                            if (isTXActive && audioRecord === record) onEncodedAudio?.invoke(encoded)
                         }
                     }
                 }
             }
+            return true
         } catch (e: Exception) {
+            runCatching { audioRecord?.release() }
+            audioRecord = null
             Log.e("AudioBridge", "Failed to start TX: ${e.message}")
             isTXActive = false
             audioTrack?.setVolume(savedVolume)
+            return false
         }
     }
 
@@ -266,6 +320,10 @@ class AudioBridge {
 
     @android.annotation.SuppressLint("MissingPermission")
     fun micTest(onComplete: (Boolean) -> Unit) {
+        if (isTXActive || midlandRequired) {
+            onComplete(false) // Use the dedicated Midland route diagnostic instead of default-mic loopback.
+            return
+        }
         audioScope.launch {
             try {
                 val testRate = 8000

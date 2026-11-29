@@ -6,6 +6,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import android.Manifest
 import android.content.pm.PackageManager
 import android.view.KeyEvent
+import com.rcforb.android.audio.MidlandAudioRoute
 import androidx.core.content.ContextCompat
 import androidx.compose.material3.TextButton
 import androidx.activity.compose.setContent
@@ -31,6 +32,8 @@ class MainActivity : FragmentActivity() {
     private lateinit var hardwarePtt: HardwarePttController
     private var resumed = false
     private lateinit var midland: MidlandPttController
+    private lateinit var midlandAudio: MidlandAudioRoute
+    private val microphonePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
     private val bluetoothPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (::midland.isInitialized && granted) midland.connect()
         else if (::midland.isInitialized) midland.permissionDenied()
@@ -47,6 +50,9 @@ class MainActivity : FragmentActivity() {
                 else model.sendPTT(true)
             },
             stop = { vm?.sendPTT(false) })
+        midlandAudio = MidlandAudioRoute(this,
+            apply = { input, output, required -> vm?.audioBridge?.setMidlandRoute(input, output, required) },
+            onLoss = { if (::midland.isInitialized) midland.disarm(); vm?.sendPTT(false) })
         midland = MidlandPttController(this,
             start = {
                 val model = vm
@@ -54,13 +60,20 @@ class MainActivity : FragmentActivity() {
                     model.pttRequested.value || ContextCompat.checkSelfPermission(this,
                         Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) false
                 else model.sendPTT(true)
-            }, stop = { vm?.sendPTT(false) })
+            }, stop = { vm?.sendPTT(false) },
+            onLink = { address, name -> midlandAudio.select(address, name) },
+            onUnlink = { midlandAudio.close() })
         enableEdgeToEdge()
         setContent {
             RCForbTheme {
                 val viewModel: ConnectionManagerViewModel = viewModel()
                 vm = viewModel
-                RCForbApp(viewModel, hardwarePtt, midland) {
+                RCForbApp(viewModel, hardwarePtt, midland, midlandAudio,
+                    enablePtt = {
+                        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+                            microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                        else if (midlandAudio.ready) midland.arm()
+                    }) {
                     if (Build.VERSION.SDK_INT >= 31 && ContextCompat.checkSelfPermission(this,
                             Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
                         bluetoothPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
@@ -108,7 +121,8 @@ class MainActivity : FragmentActivity() {
 
 @Composable
 fun RCForbApp(vm: ConnectionManagerViewModel, hardwarePtt: HardwarePttController,
-             midland: MidlandPttController, connectMidland: () -> Unit) {
+             midland: MidlandPttController, midlandAudio: MidlandAudioRoute,
+             enablePtt: () -> Unit, connectMidland: () -> Unit) {
     val connectionState by vm.connectionState.collectAsState()
     val errorMessage by vm.errorMessage.collectAsState()
     LaunchedEffect(connectionState) {
@@ -159,6 +173,8 @@ fun RCForbApp(vm: ConnectionManagerViewModel, hardwarePtt: HardwarePttController
             }
         }
         if (connectionState == ConnectionState.AUTHENTICATED || connectionState == ConnectionState.CONNECTED) {
+            Text(midlandAudio.status, modifier = Modifier.fillMaxWidth().padding(horizontal = AppColors.dp8),
+                color = AppColors.Cream, fontSize = AppColors.sp13)
             Text(midland.status, modifier = Modifier.fillMaxWidth().padding(horizontal = AppColors.dp8),
                 color = AppColors.Cream, fontSize = AppColors.sp13)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -166,8 +182,8 @@ fun RCForbApp(vm: ConnectionManagerViewModel, hardwarePtt: HardwarePttController
                     Text(if (midland.connected) "Disconnect mic" else "Connect Midland")
                 }
                 TextButton(onClick = { midland.toggleReverse() }) { Text(if (midland.reversed) "Reversed" else "Normal") }
-                TextButton(enabled = midland.verified && connectionState == ConnectionState.CONNECTED,
-                    onClick = { if (midland.armed) midland.disarm() else midland.arm() }) {
+                TextButton(enabled = midland.verified && midlandAudio.ready && connectionState == ConnectionState.CONNECTED,
+                    onClick = { if (midland.armed) midland.disarm() else enablePtt() }) {
                     Text(if (midland.armed) "Disarm" else "Enable PTT")
                 }
             }
@@ -177,7 +193,7 @@ fun RCForbApp(vm: ConnectionManagerViewModel, hardwarePtt: HardwarePttController
             ConnectionState.AUTHENTICATING -> LoadingView("Authenticating...")
             ConnectionState.AUTHENTICATED -> LobbyScreen(vm)
             ConnectionState.CONNECTING -> LoadingView("Connecting to station...")
-            ConnectionState.CONNECTED -> RadioScreen(vm)
+            ConnectionState.CONNECTED -> RadioScreen(vm, hardwareOwnsPtt = midland.armed)
         }
     }
 }
