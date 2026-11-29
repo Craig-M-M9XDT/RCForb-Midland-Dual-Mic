@@ -36,9 +36,30 @@ jobs:
         run: |
           APP="$RUNNER_TEMP/RCForbDevice/Build/Products/Release-iphoneos/RCForb.app"
           test -f "$APP/RCForb"
-          lipo -verify_arch arm64 "$APP/RCForb"
+          xcrun lipo "$APP/RCForb" -verify_arch arm64
           xcrun vtool -show-build "$APP/RCForb" | tee device-platform.txt
-          grep -Eq 'platform[[:space:]]+IOS$' device-platform.txt
+          grep -Eiq '^[[:space:]]*platform[[:space:]]+IOS[[:space:]]*
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist"
+          mkdir -p Payload
+          ditto "$APP" Payload/RCForb.app
+          ditto -c -k --keepParent Payload RCForb-iOS-unsigned.ipa
+          unzip -t RCForb-iOS-unsigned.ipa
+          shasum -a 256 RCForb-iOS-unsigned.ipa > RCForb-iOS-unsigned.ipa.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RCForb-iOS-device-unsigned
+          path: |
+            RCForb-iOS-unsigned.ipa
+            RCForb-iOS-unsigned.ipa.sha256
+            device-platform.txt
+          if-no-files-found: error
+      - name: Publish iPhone sideloading preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="ios-preview-${GITHUB_SHA:0:12}"
+          gh release create "$tag" RCForb-iOS-unsigned.ipa RCForb-iOS-unsigned.ipa.sha256 --target "$GITHUB_SHA" --prerelease --title "RCForb iOS device preview ${GITHUB_SHA:0:12}" --notes "Unsigned ARM64 iPhone/iPad build, iOS 16+. Must be signed and provisioned before installation using a sideloading tool or Xcode. Automated tests and device compilation only; no physical radio or microphone validation. Test with an authorized dummy-load station."
+ device-platform.txt
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist"
           mkdir -p Payload
           ditto "$APP" Payload/RCForb.app
