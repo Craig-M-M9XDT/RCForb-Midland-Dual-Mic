@@ -1,7 +1,7 @@
 name: Android Midland preview
 on:
   push:
-    branches: [feature/android-hardware-ptt]
+    branches: [main, feature/android-hardware-ptt]
     paths:
       - 'android/**'
       - '.github/workflows/android-midland-preview.yml'
