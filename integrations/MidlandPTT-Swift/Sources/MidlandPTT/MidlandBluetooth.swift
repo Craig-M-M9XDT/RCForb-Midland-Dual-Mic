@@ -47,6 +47,7 @@ public final class MidlandBluetooth: NSObject, ObservableObject, CBCentralManage
     private var compatibilityAttempt=false
     // This branch is a controlled timing experiment, not live accessory PTT.
     private var diagnosticStart=0.0
+    private var consecutiveReadFailures=0
     private func trace(_ message:String) {
         let elapsed=ProcessInfo.processInfo.systemUptime-diagnosticStart
         characteristicReport.append(String(format:"+%.3fs ",elapsed)+message)
@@ -79,6 +80,7 @@ public final class MidlandBluetooth: NSObject, ObservableObject, CBCentralManage
         central?.stopScan()
         characteristicReport=[];lastPacket="—";readCount=0;pollPairDetected=false;registrationStatus=nil
         diagnosticStart=ProcessInfo.processInfo.systemUptime
+        consecutiveReadFailures=0
         peripheral = target
         target.delegate = self
         status = "Connecting to " + (target.name ?? "accessory")
@@ -116,7 +118,7 @@ public final class MidlandBluetooth: NSObject, ObservableObject, CBCentralManage
         subscriptionStarted = false
         registrationSent=false
         notificationChannels=[]
-        setupTimer?.cancel();setupTimer=nil;descriptorPending=[];compatibilityAttempt=false;registrationStatus=nil
+        setupTimer?.cancel();setupTimer=nil;descriptorPending=[];compatibilityAttempt=false
         pollTimer?.invalidate();pollTimer=nil;pollInFlight=nil;pollChannels=[];pollIndex=0;lastRead=[:];pollDown=[];pollPairDetected=false
         remainingServices=[]
         connected = false
@@ -230,7 +232,7 @@ public final class MidlandBluetooth: NSObject, ObservableObject, CBCentralManage
         trace("DESCRIPTORS \(characteristic.uuid.uuidString): "+(error?.localizedDescription ?? (list.isEmpty ? "(none)" : list)))
         // One outstanding explicit read; only read advertised readable GAIA chars.
         // Busy reads are covered by the periodic diagnostic fallback.
-        if error == nil, pollChannels.contains(where:{$0 === characteristic}),
+        if registrationSent, error == nil, pollChannels.contains(where:{$0 === characteristic}),
            !characteristic.isNotifying, pollInFlight == nil {
             pollInFlight=characteristic;pollStarted=ProcessInfo.processInfo.systemUptime
             trace("DESCRIPTOR-TRIGGERED READ "+characteristic.uuid.uuidString)
@@ -276,7 +278,7 @@ public final class MidlandBluetooth: NSObject, ObservableObject, CBCentralManage
         guard connected,let peripheral=peripheral,!pollChannels.isEmpty else{return}
         let now=ProcessInfo.processInfo.systemUptime
         if pollInFlight != nil {
-            if now-pollStarted>2 {characteristicReport.append("Read timeout");disconnect();status="GAIA read timed out"}
+            if now-pollStarted>2 {trace("Read timeout");disconnect();status="GAIA read timed out — report retained"}
             return
         }
         let readable=pollChannels.filter{!$0.isNotifying}
@@ -286,7 +288,13 @@ public final class MidlandBluetooth: NSObject, ObservableObject, CBCentralManage
     }
     private func handlePoll(_ c:CBCharacteristic,_ error:Error?){
         pollInFlight=nil
-        if let error=error {trace("Read failed "+c.uuid.uuidString+": "+error.localizedDescription);return}
+        if let error=error {
+            consecutiveReadFailures+=1
+            trace("Read failed "+c.uuid.uuidString+": "+error.localizedDescription)
+            if consecutiveReadFailures >= 3 {disconnect();status="Repeated GAIA read failures — report retained"}
+            return
+        }
+        consecutiveReadFailures=0
         guard let value=c.value else{return}
         readCount+=1
         let old=lastRead[c.uuid];lastRead[c.uuid]=value
@@ -299,17 +307,22 @@ public final class MidlandBluetooth: NSObject, ObservableObject, CBCentralManage
         // are evidence, and never send RF PTT from this diagnostic path.
         guard old != nil,let edge=MidlandGAIA.edge(value,reversed:reversed) else{return}
         if edge == .down {
-            pollDown.insert(c.uuid);pressed=true;status="Polled PTT down — diagnostic only"
+            pollDown.insert(c.uuid)
+            trace("Polled PTT down — diagnostic only")
         } else if pollDown.remove(c.uuid) != nil {
-            pressed=false;pollPairDetected=true;status="Polled PTT down/up detected — diagnostic only"
+            pollPairDetected=true
+            trace("Polled PTT down/up — diagnostic only")
         }
     }
     private func observeAck(_ ack:UInt8){
         guard registrationSent else{return}
-        if registrationStatus == nil || ack != 0 {registrationStatus=ack}
+        // Retain first nonzero status for the entire session. A read can be cached.
+        if registrationStatus == nil || (registrationStatus == 0 && ack != 0) {registrationStatus=ack}
         trace(String(format:"GAIA registration ACK status 0x%02X",ack))
-        if ack != 0 {invalidate();verified=false;status=String(format:"GAIA registration rejected (0x%02X) — diagnostic only",ack)}
-        else {status=notificationChannels.isEmpty || compatibilityAttempt ? "GAIA registration accepted — diagnostic only" : "GAIA registration accepted — test PTT"}
+        if let rejection=registrationStatus, rejection != 0 {
+            invalidate();verified=false
+            status=String(format:"GAIA registration rejected (0x%02X) — diagnostic only",rejection)
+        } else {status="GAIA success response observed — diagnostic only; freshness unverified"}
     }
     public func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         guard self.peripheral === peripheral else{return}
