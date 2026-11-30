@@ -6,6 +6,12 @@ on:
       - 'iOS/**'
       - 'integrations/**'
       - '.github/workflows/ios-midland.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'iOS/**'
+      - 'integrations/**'
+      - '.github/workflows/ios-midland.yml'
   workflow_dispatch:
 permissions:
   contents: write
@@ -60,7 +66,7 @@ jobs:
             device-platform.txt
           if-no-files-found: error
       - name: Publish iPhone sideloading preview
-        if: github.ref != 'refs/heads/diagnostic/midland-early-registration'
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/android-hardware-ptt')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
