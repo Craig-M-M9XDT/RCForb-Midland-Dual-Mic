@@ -1,5 +1,13 @@
 # Android hardware PTT — Midland Dual Mike investigation
 
+## Verified native Midland startup
+
+Pair the DUAL MIKE, enable its Calls profile, and close CBTalk. **Connect Midland** is available on the login screen. The app waits for the Midland headset profile, opens classic RFCOMM, sends GAIA `0F2B 01`, follows with firmware query `0304`, and waits for a firmware reply and an accepted `4001 0B` subscription. **Enable PTT** stays disabled off-station.
+
+The Galaxy J5 (Android 9) with Midland firmware 1.1.5 reported lower-button press `72` and release `73`. Closing the Bluetooth serial link while held cleared PTT and left it disarmed without a release packet. This verified local button handling. Station transmission and the audio route remain unverified.
+
+## Earlier key-mapping investigation
+
 Experimental foreground key-event mapping (Android 10+; older versions retain touchscreen PTT). This is **not confirmed native Midland support**. Midland's lower CBTalk PTT may use a proprietary Bluetooth command rather than an Android key. The upper CB PTT is not targeted.
 
 ## Try it

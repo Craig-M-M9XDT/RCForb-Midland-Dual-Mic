@@ -1,15 +1,25 @@
 package com.rcforb.android
 
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothHeadset
 import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothSocket
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import java.io.BufferedInputStream
 import java.util.UUID
 
 /** Foreground-only, explicitly armed, experimental Midland GAIA RFCOMM PTT. */
@@ -21,6 +31,10 @@ class MidlandPttController(
     private val onUnlink: () -> Unit
 ) {
     private val handler = Handler(Looper.getMainLooper())
+    private var headsetAdapter: BluetoothAdapter? = null
+    private var headset: BluetoothProfile? = null
+    private var device: BluetoothDevice? = null
+    private var monitoringHeadset = false
     private var socket: BluetoothSocket? = null
     private var generation = 0
     private var foreground = false
@@ -28,6 +42,22 @@ class MidlandPttController(
     private var ownsTx = false
     private var ready = false
     private var sawDown = false
+    private val connectionTimeout = Runnable {
+        val failure = if (socket == null) "waiting for the headset (enable Calls)" else "waiting for PTT registration"
+        endConnection("Midland: timed out $failure")
+    }
+    private val headsetReceiver = object : BroadcastReceiver() {
+        @Suppress("DEPRECATION")
+        override fun onReceive(context: Context, intent: Intent) {
+            if (device == null || device != intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)) return
+            when (intent.getIntExtra(BluetoothProfile.EXTRA_STATE, BluetoothProfile.STATE_DISCONNECTED)) {
+                BluetoothProfile.STATE_CONNECTED -> openSerialWhenHeadsetReady()
+                BluetoothProfile.STATE_DISCONNECTED -> if (socket != null) {
+                    endConnection("Midland: headset disconnected — PTT released")
+                }
+            }
+        }
+    }
     private val timeout = Runnable {
         release()
         armed = false
@@ -63,57 +93,84 @@ class MidlandPttController(
                 status = if (matches.isEmpty()) "Midland: pair Dual Mike first" else "Midland: multiple matching devices; keep one paired"
                 return
             }
-            val device = matches.single()
-            val link = device.createRfcommSocketToServiceRecord(
-                UUID.fromString("00001101-0000-1000-8000-00805F9B34FB"))
             val token = ++generation
-            socket = link
+            device = matches.single()
+            headsetAdapter = adapter
             connected = true
-            ready = false
-            verified = false
-            sawDown = false
-            held = false
-            status = "Midland: connecting to ${device.name}"
-            handler.postDelayed({
-                if (token == generation && !ready) {
-                    disconnect()
-                    status = "Midland: connection timed out"
+            status = "Midland: waiting for the headset connection (Calls)"
+            ContextCompat.registerReceiver(context, headsetReceiver,
+                IntentFilter(BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED), ContextCompat.RECEIVER_EXPORTED)
+            monitoringHeadset = true
+            handler.postDelayed(connectionTimeout, 35_000)
+            val requested = adapter.getProfileProxy(context, object : BluetoothProfile.ServiceListener {
+                override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+                    if (token != generation) {
+                        adapter.closeProfileProxy(profile, proxy)
+                        return
+                    }
+                    headset = proxy
+                    openSerialWhenHeadsetReady()
                 }
-            }, 15000)
+
+                override fun onServiceDisconnected(profile: Int) {
+                    if (token != generation) return
+                    headset = null
+                    endConnection("Midland: headset service disconnected — PTT released")
+                }
+            }, BluetoothProfile.HEADSET)
+            if (!requested) endConnection("Midland: could not check the headset connection")
+        } catch (e: Exception) {
+            endConnection("Midland: connection failed (${e.javaClass.simpleName})")
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun openSerialWhenHeadsetReady() {
+        val selected = device ?: return
+        if (socket != null) return
+        try {
+            if (headset?.getConnectionState(selected) != BluetoothProfile.STATE_CONNECTED) return
+            val link = selected.createRfcommSocketToServiceRecord(
+                UUID.fromString("00001101-0000-1000-8000-00805F9B34FB"))
+            socket = link
+            val token = generation
+            handler.removeCallbacks(connectionTimeout)
+            handler.postDelayed(connectionTimeout, 25_000)
+            status = "Midland: headset connected, registering for PTT"
+            Log.i("MidlandPTT", "Headset connected; opening classic Bluetooth serial link")
             Thread({
                 try {
                     link.connect()
-                    link.outputStream.write(MidlandGaiaProtocol.subscribe())
-                    link.outputStream.flush()
+                    val input = BufferedInputStream(link.inputStream)
+                    val firmware = MidlandGaiaProtocol.register(input, link.outputStream) { SystemClock.sleep(72) }
                     handler.post {
-                        if (token == generation) {
-                            ready = true
-                            onLink(device.address, device.name.orEmpty())
-                            status = "Midland: hold and release digital PTT (diagnostic only)"
-                        }
+                        if (token != generation) return@post
+                        handler.removeCallbacks(connectionTimeout)
+                        ready = true
+                        onLink(selected.address, selected.name.orEmpty())
+                        Log.i("MidlandPTT", "PTT registration confirmed, firmware $firmware")
+                        status = "Midland $firmware: hold and release digital PTT (diagnostic only)"
                     }
                     while (true) {
-                        val frame = MidlandGaiaProtocol.readFrame(link.inputStream)
-                        val event = MidlandGaiaProtocol.userAction(frame)
+                        val event = MidlandGaiaProtocol.userAction(MidlandGaiaProtocol.readFrame(input))
                         if (event != null) handler.post {
                             if (token == generation) onEvent(event)
                         }
                     }
                 } catch (e: Exception) {
-                    Log.i("MidlandPTT", "RFCOMM ended", e)
-                } finally {
-                    runCatching { link.close() }
                     handler.post {
                         if (token == generation) {
-                            disconnect()
-                            status = "Midland: Bluetooth connection ended"
+                            Log.i("MidlandPTT", "RFCOMM ended", e)
+                            endConnection(if (ready) "Midland: Bluetooth connection ended — PTT released"
+                                else "Midland: registration failed (${e.message ?: e.javaClass.simpleName})")
                         }
                     }
+                } finally {
+                    runCatching { link.close() }
                 }
             }, "MidlandGAIA").start()
         } catch (e: Exception) {
-            disconnect()
-            status = "Midland: connection failed (${e.javaClass.simpleName})"
+            endConnection("Midland: connection failed (${e.javaClass.simpleName})")
         }
     }
 
@@ -151,7 +208,15 @@ class MidlandPttController(
     }
 
     fun disconnect() {
+        endConnection("Midland: disconnected")
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun endConnection(message: String) {
+        val wasHeld = held
+        val wasConnected = connected
         ++generation
+        handler.removeCallbacks(connectionTimeout)
         disarm()
         held = false
         ready = false
@@ -160,11 +225,21 @@ class MidlandPttController(
         val link = socket
         socket = null
         runCatching { link?.close() }
+        if (monitoringHeadset) {
+            context.unregisterReceiver(headsetReceiver)
+            monitoringHeadset = false
+        }
+        headset?.let { headsetAdapter?.closeProfileProxy(BluetoothProfile.HEADSET, it) }
+        headset = null
+        headsetAdapter = null
+        device = null
         onUnlink()
-        status = "Midland: disconnected"
+        if (wasConnected) Log.i("MidlandPTT", "$message; held before=$wasHeld, held after=$held, armed=$armed, ownsTx=$ownsTx")
+        status = message
     }
 
     private fun onEvent(event: Int) {
+        if (!ready) return
         Log.d("MidlandPTT", "GAIA user action 0x%02X".format(event))
         val edge = MidlandGaiaProtocol.edge(event, reversed) ?: return
         if (!foreground) {
