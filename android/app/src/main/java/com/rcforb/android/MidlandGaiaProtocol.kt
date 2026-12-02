@@ -1,19 +1,58 @@
 package com.rcforb.android
 
 import java.io.DataInputStream
-import java.io.EOFException
+import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 
 /** Independently implemented GAIA RFCOMM subset, based on observed CBTalk 2.3.3 behavior. */
 object MidlandGaiaProtocol {
     private const val VENDOR = 0x000A
     private const val NOTIFY = 0x4003
+    private const val STARTUP = 0x0F2B
+    private const val VERSION = 0x0304
+    private const val SUBSCRIBE = 0x4001
     enum class Edge { DOWN, UP }
     data class Frame(val vendor: Int, val command: Int, val payload: ByteArray)
 
-    fun subscribe(): ByteArray = byteArrayOf(
-        0xFF.toByte(), 0x01, 0x00, 0x01, 0x00, 0x0A, 0x40, 0x01, 0x0B
-    )
+    private fun packet(command: Int, vararg payload: Byte): ByteArray = byteArrayOf(
+        0xFF.toByte(), 0x01, 0x00, payload.size.toByte(), 0x00, 0x0A,
+        (command shr 8).toByte(), command.toByte()
+    ) + payload
+
+    fun subscribe(): ByteArray = packet(SUBSCRIBE, 0x0B)
+
+    /** The caller bounds the handshake by closing the socket on timeout. */
+    fun register(input: InputStream, output: OutputStream, waitBeforeVersion: () -> Unit): String {
+        output.write(packet(STARTUP, 0x01))
+        output.flush()
+        // On the J5, CBTalk sent 0304 about 72 ms later, before the 0F2B acknowledgement.
+        waitBeforeVersion()
+        output.write(packet(VERSION))
+        output.flush()
+
+        val versionReply = awaitAck(input, VERSION)
+        val version = versionReply.getOrNull(8)?.toInt()?.and(0xFF)
+        if (version == null || version < 100) throw IOException("Invalid Midland firmware reply")
+
+        output.write(subscribe())
+        output.flush()
+        val registration = awaitAck(input, SUBSCRIBE)
+        if (registration.getOrNull(1)?.toInt() != 0x0B) throw IOException("Invalid PTT registration reply")
+        return "${version / 100}.${version / 10 % 10}.${version % 10}"
+    }
+
+    private fun awaitAck(input: InputStream, command: Int): ByteArray {
+        while (true) {
+            val frame = readFrame(input)
+            if (frame.vendor != VENDOR || frame.command != (command or 0x8000)) continue
+            when (val status = frame.payload.firstOrNull()?.toInt()?.and(0xFF)) {
+                0 -> return frame.payload
+                7 -> continue
+                else -> throw IOException("GAIA %04X reply status %s".format(command, status?.let { "%02X".format(it) } ?: "missing"))
+            }
+        }
+    }
 
     fun userAction(frame: Frame): Int? {
         if (frame.vendor != VENDOR || frame.command != NOTIFY || frame.payload.size != 3) return null

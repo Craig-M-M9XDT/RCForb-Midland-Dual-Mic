@@ -72,7 +72,7 @@ class MainActivity : FragmentActivity() {
             start = {
                 val model = vm
                 if (model == null || model.connectionState.value != ConnectionState.CONNECTED ||
-                    model.pttRequested.value || ContextCompat.checkSelfPermission(this,
+                    !midlandAudio.ready || model.pttRequested.value || ContextCompat.checkSelfPermission(this,
                         Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) false
                 else model.sendPTT(true)
             }, stop = { vm?.sendPTT(false) },
@@ -89,7 +89,8 @@ class MainActivity : FragmentActivity() {
                 vm = viewModel
                 RCForbApp(viewModel, hardwarePtt, midland, midlandAudio,
                     enablePtt = {
-                        if (midlandAudio.ready && vm?.pttRequested?.value == false &&
+                        if (viewModel.connectionState.value == ConnectionState.CONNECTED &&
+                            midlandAudio.ready && !viewModel.pttRequested.value &&
                             ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
                             midland.arm()
                     }) {
@@ -194,7 +195,7 @@ fun RCForbApp(vm: ConnectionManagerViewModel, hardwarePtt: HardwarePttController
                 TextButton(onClick = { hardwarePtt.clear() }) { Text("Clear") }
             }
         }
-        if (connectionState == ConnectionState.AUTHENTICATED || connectionState == ConnectionState.CONNECTED) {
+        Column {
             Text(midlandAudio.status, modifier = Modifier.fillMaxWidth().padding(horizontal = AppColors.dp8),
                 color = AppColors.Cream, fontSize = AppColors.sp13)
             Text(midland.status, modifier = Modifier.fillMaxWidth().padding(horizontal = AppColors.dp8),
