@@ -287,7 +287,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.rcforb.ios;
+				PRODUCT_BUNDLE_IDENTIFIER = com.rcforb.ios.midlandtest;
 				PRODUCT_NAME = RCForb;
 				RCFORB_SOURCE_COMMIT = local;
 				SDKROOT = iphoneos;
@@ -310,7 +310,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.rcforb.ios;
+				PRODUCT_BUNDLE_IDENTIFIER = com.rcforb.ios.midlandtest;
 				PRODUCT_NAME = RCForb;
 				RCFORB_SOURCE_COMMIT = local;
 				SDKROOT = iphoneos;

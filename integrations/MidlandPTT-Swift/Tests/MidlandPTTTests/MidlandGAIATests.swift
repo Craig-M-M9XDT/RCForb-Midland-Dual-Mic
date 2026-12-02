@@ -27,4 +27,25 @@ final class MidlandGAIATests: XCTestCase {
         XCTAssertNil(MidlandGAIA.edge(Data([0,10,64,3,11,114])))
         XCTAssertNil(MidlandGAIA.edge(frame(0xff)))
     }
+    func testDiagnosticPairRequiresOrderedEdgesFromTheSameSource() {
+        var result = MidlandPTTObservation()
+        XCTAssertFalse(result.record(.up, source: "notification"))
+        XCTAssertTrue(result.record(.down, source: "notification"))
+        XCTAssertFalse(result.record(.down, source: "notification"))
+        XCTAssertFalse(result.record(.up, source: "read"))
+        XCTAssertTrue(result.record(.up, source: "notification"))
+        XCTAssertEqual(result.presses, 1)
+        XCTAssertEqual(result.releases, 1)
+        XCTAssertNil(result.heldSource)
+    }
+    func testDisconnectClearsHoldWithoutCountingAReleasePacket() {
+        var result = MidlandPTTObservation()
+        XCTAssertFalse(result.disconnect())
+        XCTAssertTrue(result.record(.down, source: "notification"))
+        XCTAssertTrue(result.disconnect())
+        XCTAssertTrue(result.clearedOnDisconnect)
+        XCTAssertNil(result.heldSource)
+        XCTAssertEqual(result.releases, 0)
+        XCTAssertFalse(result.record(.up, source: "notification"))
+    }
 }

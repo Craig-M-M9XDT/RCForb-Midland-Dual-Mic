@@ -27,3 +27,36 @@ public enum MidlandGAIA {
         }
     }
 }
+
+/// Local observations only. These values never drive radio PTT.
+public struct MidlandPTTObservation {
+    public private(set) var presses = 0
+    public private(set) var releases = 0
+    public private(set) var clearedOnDisconnect = false
+    public private(set) var heldSource: String?
+
+    public init() {}
+
+    @discardableResult
+    mutating func record(_ edge: MidlandGAIA.Edge, source: String) -> Bool {
+        switch edge {
+        case .down:
+            guard heldSource == nil else { return false }
+            heldSource = source
+            presses += 1
+        case .up:
+            guard heldSource == source else { return false }
+            heldSource = nil
+            releases += 1
+        }
+        return true
+    }
+
+    @discardableResult
+    mutating func disconnect() -> Bool {
+        guard heldSource != nil else { return false }
+        heldSource = nil
+        clearedOnDisconnect = true
+        return true
+    }
+}
