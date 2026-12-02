@@ -1,7 +1,13 @@
 name: iOS Midland preview
 on:
   push:
-    branches: [main, feature/android-hardware-ptt]
+    branches: [main, feature/android-hardware-ptt, diagnostic/midland-early-registration]
+    paths:
+      - 'iOS/**'
+      - 'integrations/**'
+      - '.github/workflows/ios-midland.yml'
+  pull_request:
+    branches: [main]
     paths:
       - 'iOS/**'
       - 'integrations/**'
@@ -60,6 +66,7 @@ jobs:
             device-platform.txt
           if-no-files-found: error
       - name: Publish iPhone sideloading preview
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/android-hardware-ptt')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
